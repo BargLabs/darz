@@ -59,7 +59,7 @@ export const REASONS = {
     no_lessons: "No lesson is in force on the default branch, so there is nothing to hold. No lessons is never a pass.",
     lessons_unreadable: "The lessons directory, .github/darz/lessons on the default branch, or a lesson file in it could not be read.",
     too_many_lessons: "The lessons directory holds more than the 100 lessons Darz reads in one run.",
-    lesson_invalid: "A file in the lessons directory is not a valid lesson (schema/lesson-0.1.schema.json), so what it asks is unknown.",
+    lesson_invalid: "A file in the lessons directory is not a valid lesson (schema/lesson-0.2.schema.json, or schema/lesson-0.1.schema.json for a file without format), so what it asks is unknown.",
     lesson_unapproved: "The latest change to a lesson file was not approved, on its pull request's final commit, by a person who is neither the pull request's author nor an agent identity; or it was pushed with no pull request. A lesson changed without that approval is a breach of the gate, not a lesson dropped.",
     lesson_approval_unreadable: "Whether the latest change to a lesson file was approved could not be read: its latest commit, that commit's pull request, or the pull request's reviews.",
     lesson_violated: "An approved lesson in force does not hold at the commit read.",

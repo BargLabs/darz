@@ -61,7 +61,7 @@ Darz is read-only:
 
 ## GitHub Action
 
-Darz also runs as a GitHub Action, listed on the Marketplace as **DARZ Agent Gate Check**: a Marketplace name cannot match a GitHub user or organization, and a user named darz exists. It reads the repository over the API and never checks out or runs its code. It makes no write call to any API: it writes the record and the SARIF file to `out-dir`, sets step outputs, and adds a job summary. To show results in code scanning, upload `darz.sarif` in a separate step, as below. That step is the only one that writes, and it needs `security-events: write`.
+Darz also runs as a GitHub Action, listed on the Marketplace as **DARZ Gate Check**: a Marketplace name cannot match a GitHub user or organization, and a user named darz exists. It reads the repository over the API and never checks out or runs its code. It makes no write call to any API: it writes the record and the SARIF file to `out-dir`, sets step outputs, and adds a job summary. To show results in code scanning, upload `darz.sarif` in a separate step, as below. That step is the only one that writes, and it needs `security-events: write`.
 
 Pin the Action to the full commit SHA of a release, not to a tag: a tag can move, a commit cannot.
 
@@ -133,12 +133,15 @@ Each check reads both the branch's effective rules (rulesets, the organisation's
 
 ## Lessons
 
-A team that sees an agent make the same mistake twice can write it down as a lesson: a statement, the evidence, and a check Darz runs. Each lesson is one file at `.github/darz/lessons/<id>.json` on the default branch, described by [`schema/lesson-0.1.schema.json`](schema/lesson-0.1.schema.json):
+A team that sees an agent make the same mistake twice can write it down as a lesson: a statement, who answers for it, what kind of lesson it is, the evidence, and a check Darz runs. Each lesson is one file at `.github/darz/lessons/<id>.json` on the default branch, described by [`schema/lesson-0.2.schema.json`](schema/lesson-0.2.schema.json):
 
 ```json
 {
+  "format": "darz-lesson-0.2",
   "id": "no-focused-tests",
   "statement": "A test file never commits a focused test, which would skip every other test in the file.",
+  "owner": "@my-org/platform",
+  "kind": "codebase_invariant",
   "evidence": [{ "kind": "pull_request", "ref": "12" }],
   "check": {
     "kind": "forbid",
@@ -150,6 +153,15 @@ A team that sees an agent make the same mistake twice can write it down as a les
 ```
 
 `forbid` means no line in a matching file may match the pattern. `require` means every matching file must have a matching line, and at least one file must match. A lesson can be retired with `"retired": { "on": "YYYY-MM-DD", "reason": "..." }`.
+
+`owner` is one GitHub user or team, written as in CODEOWNERS, who answers for the lesson and decides when to retire it. `kind` is one of two values:
+
+- `model_behaviour`: a mistake an agent makes. A model upgrade can make it stale, so after each upgrade, replay the mistake in its evidence without the lesson, and retire the lesson if the mistake does not return.
+- `codebase_invariant`: a property of the code that holds whatever writes it. Its owner is usually the code owners of its paths, and it can move into the team's static analysis rules.
+
+Check 7 lists both kinds, with their owners, as context. Lessons written in format 0.1 ([`schema/lesson-0.1.schema.json`](schema/lesson-0.1.schema.json), with no `format`, `owner` or `kind`) stay valid, and check 7 lists them as having no owner.
+
+Format 0.2 needs Darz 0.5.0 or later. Release v0.4.0 reads only format 0.1 and reports a format 0.2 file as `lesson_invalid`, so while you pin v0.4.0, write lessons in format 0.1.
 
 A lesson takes effect only when the latest change to its file was approved, on the pull request's final commit, by a person who is neither the pull request's author nor an agent. Otherwise an agent could write, loosen or retire the lesson that judges it, so a lesson changed without that approval fails check 7 instead of being dropped.
 

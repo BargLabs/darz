@@ -510,3 +510,100 @@ describe("check 7: this repository's own lesson", () => {
     expect(client.split("\n").some((l) => l.includes(lesson.check.pattern))).toBe(true);
   });
 });
+
+describe("check 7: owner and kind (lesson format 0.2)", () => {
+  const v02 = (id: string, owner: string, kind: string, extra: Record<string, unknown> = {}) =>
+    lessonJson(id, FORBID_TODO, { format: "darz-lesson-0.2", owner, kind, ...extra });
+
+  it("a 0.2 lesson's details carry its format, owner and kind; the status is the lesson's check alone", async () => {
+    const fx = fixtureWith({ "src/a.ts": "ok\n" }, [{ name: "no-agent-todos.json", text: v02("no-agent-todos", "@alice", "model_behaviour") }]);
+    const { row, lessons } = await run(fx);
+    expect(row.status).toBe("pass");
+    expect(lessons[0]).toMatchObject({ id: "no-agent-todos", status: "pass", format: "0.2", owner: "@alice", kind: "model_behaviour" });
+  });
+
+  it("a 0.1 lesson stays in force, with format 0.1 and no owner or kind, and a context line says so", async () => {
+    const { row, lessons } = await run(fixtureWith({ "src/a.ts": "ok\n" }, [forbidTodo()]));
+    expect(row.status).toBe("pass");
+    expect(lessons[0]).toMatchObject({ format: "0.1", owner: null, kind: null });
+    expect(row.context).toContain("Lessons in format 0.1, with no owner and no kind: no-agent-todos.");
+  });
+
+  it("model-behaviour lessons are listed for replay after a model upgrade, with their owners", async () => {
+    const fx = fixtureWith({ "src/a.ts": "ok\n" }, [{ name: "no-agent-todos.json", text: v02("no-agent-todos", "@alice", "model_behaviour") }]);
+    const { row } = await run(fx);
+    expect(row.context).toContain(
+      "Model-behaviour lessons, which a model upgrade can make stale: after each upgrade, replay the mistake in their evidence without the lesson, and the owner retires it if the mistake does not return: no-agent-todos (@alice).",
+    );
+    expect(row.context.some((l) => l.startsWith("Lessons in format 0.1"))).toBe(false);
+  });
+
+  it("codebase invariants are listed as candidates for the team's static analysis rules", async () => {
+    const fx = fixtureWith({ "src/a.ts": "ok\n" }, [{ name: "no-agent-todos.json", text: v02("no-agent-todos", "@BargLabs/platform", "codebase_invariant") }]);
+    const { row } = await run(fx);
+    expect(row.context).toContain(
+      "Codebase invariants, which hold whatever writes the code and can move into the team's static analysis rules: no-agent-todos (@BargLabs/platform).",
+    );
+  });
+
+  it("an owner that is an agent identity is named in context; it does not change the status", async () => {
+    const fx = fixtureWith({ "src/a.ts": "ok\n" }, [{ name: "no-agent-todos.json", text: v02("no-agent-todos", "@Coder-Agent", "model_behaviour") }]);
+    const { row } = await run(fx);
+    expect(row.status).toBe("pass");
+    expect(row.context).toContain("Lessons owned by an agent identity, so no person answers for them: no-agent-todos (@Coder-Agent).");
+  });
+
+  it("an owner @slug is a user account, as in CODEOWNERS, not the agent app slug[bot]", async () => {
+    const fx = fixtureWith({ "src/a.ts": "ok\n" }, [{ name: "no-agent-todos.json", text: v02("no-agent-todos", "@reviewer", "model_behaviour") }]);
+    const { row } = await run(fx, { agentApps: ["reviewer"] });
+    expect(row.context.join("\n")).not.toContain("owned by an agent identity");
+  });
+
+  it("a team owner is reported as written when an agent is a user account; its members are not read", async () => {
+    const fx = fixtureWith({ "src/a.ts": "ok\n" }, [{ name: "no-agent-todos.json", text: v02("no-agent-todos", "@BargLabs/agents", "model_behaviour") }]);
+    const { row, calls } = await run(fx);
+    expect(row.status).toBe("pass");
+    expect(row.context).toContain(
+      "Lessons owned by a team, reported as written; its members were not read, so whether an agent identity is among them is unknown: no-agent-todos (@BargLabs/agents).",
+    );
+    expect(calls.some((c) => c.url.includes("/teams/"))).toBe(false);
+    const { row: appsOnly } = await run(fx, { agents: [], agentApps: ["reviewer"] });
+    expect(appsOnly.context.some((l) => l.startsWith("Lessons owned by a team"))).toBe(false);
+  });
+
+  it("an unapproved lesson is in none of these lines: its owner and kind are not yet the team's", async () => {
+    const fx = fixtureWith({ "src/a.ts": "ok\n" }, [
+      { name: "no-agent-todos.json", text: v02("no-agent-todos", "@alice", "model_behaviour"), reviews: [[review(HUMAN_AUTHOR, "APPROVED")]] },
+    ]);
+    const { row, lessons } = await run(fx);
+    expect(row.status).toBe("fail");
+    expect(lessons[0]).toMatchObject({ status: "fail", owner: "@alice", kind: "model_behaviour" });
+    expect(row.context.join("\n")).not.toContain("no-agent-todos");
+  });
+
+  it("a lesson whose approval could not be read is in none of these lines", async () => {
+    const fx = fixtureWith({ "src/a.ts": "ok\n" }, [{ name: "no-agent-todos.json", text: v02("no-agent-todos", "@alice", "model_behaviour"), reviews: FORBIDDEN }]);
+    const { row } = await run(fx);
+    expect(row.status).toBe("unverifiable");
+    expect(row.context.join("\n")).not.toContain("no-agent-todos");
+  });
+
+  it("a retired lesson is in none of these lines", async () => {
+    const retired = v02("old-rule", "@alice", "model_behaviour", { retired: { on: "2026-11-01", reason: "Replayed; gone." } });
+    const fx = fixtureWith({ "src/a.ts": "ok\n" }, [
+      { name: "no-agent-todos.json", text: v02("no-agent-todos", "@bob", "codebase_invariant") },
+      { name: "old-rule.json", text: retired },
+    ]);
+    const { row, lessons } = await run(fx);
+    expect(lessons.find((l) => l.id === "old-rule")).toMatchObject({ status: "not_in_force", owner: "@alice", kind: "model_behaviour" });
+    expect(row.context.join("\n")).not.toContain("old-rule");
+  });
+
+  it("lists at most 10 lessons per line, then says how many more", async () => {
+    const many = Array.from({ length: 12 }, (_, i) => ({ name: `lesson-${i + 10}.json`, text: v02(`lesson-${i + 10}`, "@alice", "model_behaviour") }));
+    const { row } = await run(fixtureWith({ "src/a.ts": "ok\n" }, many));
+    const line = row.context.find((l) => l.startsWith("Model-behaviour lessons")) ?? "";
+    expect(line).toMatch(/lesson-19 \(@alice\), and 2 more\.$/);
+    expect(line).not.toContain("lesson-20 ");
+  });
+});

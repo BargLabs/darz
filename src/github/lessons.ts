@@ -74,9 +74,15 @@ function decodeBlob(r: ReadResult<{ encoding?: string; content?: string }>): str
     : null;
 }
 
+/** The lesson a file holds, when it parsed. */
+export function parsedLesson(f: LessonFileRead): Lesson | null {
+  return f.parsed && "lesson" in f.parsed ? f.parsed.lesson : null;
+}
+
 /** An active lesson: valid and not retired. Only these have files to read. */
-function active(f: LessonFileRead): Lesson | null {
-  return f.parsed && "lesson" in f.parsed && f.parsed.lesson.retired === undefined ? f.parsed.lesson : null;
+export function active(f: LessonFileRead): Lesson | null {
+  const l = parsedLesson(f);
+  return l !== null && l.retired === undefined ? l : null;
 }
 
 /**

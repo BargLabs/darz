@@ -12,9 +12,14 @@ function decodeBlob(r) {
         ? Buffer.from(r.data.content, "base64").toString("utf8")
         : null;
 }
+/** The lesson a file holds, when it parsed. */
+export function parsedLesson(f) {
+    return f.parsed && "lesson" in f.parsed ? f.parsed.lesson : null;
+}
 /** An active lesson: valid and not retired. Only these have files to read. */
-function active(f) {
-    return f.parsed && "lesson" in f.parsed && f.parsed.lesson.retired === undefined ? f.parsed.lesson : null;
+export function active(f) {
+    const l = parsedLesson(f);
+    return l !== null && l.retired === undefined ? l : null;
 }
 /**
  * Read everything check 7 needs. Lesson files always come from the default

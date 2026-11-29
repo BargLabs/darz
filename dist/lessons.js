@@ -3,7 +3,9 @@
 /**
  * Lessons: rules a team has learnt, kept as files in the repository and run
  * as deterministic checks. A lesson is one JSON object per file at
- * `.github/darz/lessons/<id>.json` (schema/lesson-0.1.schema.json).
+ * `.github/darz/lessons/<id>.json`: format 0.1 (schema/lesson-0.1.schema.json),
+ * or format 0.2 (schema/lesson-0.2.schema.json), which adds who answers for the
+ * lesson and what kind of lesson it is.
  * {@link parseLesson} is the validator Darz runs; it mirrors the schema, and
  * also checks what a schema cannot: that the id is the file name, and that a
  * regex pattern compiles.
@@ -17,7 +19,19 @@ export const MAX_LESSON_FILE_READS = 3000;
 export const MAX_FILE_BYTES = 1024 * 1024;
 /** A line longer than this (in UTF-16 code units) is not scanned: the lesson is unverifiable. */
 export const MAX_LINE_CHARS = 4096;
+/** The value of "format" that marks a format 0.2 lesson; a file without it is format 0.1. */
+export const LESSON_FORMAT_02 = "darz-lesson-0.2";
+export const LESSON_KINDS = ["model_behaviour", "codebase_invariant"];
 const ID = /^[a-z0-9-]{3,64}$/;
+/**
+ * A GitHub login or org/team, after @. A login starts with a letter or digit
+ * and has at most 39 characters; older logins can hold double or trailing
+ * hyphens, so those are allowed. No lookahead, so the schema's copy of this
+ * pattern compiles in RE2-based validators too.
+ */
+const OWNER = /^@[A-Za-z0-9][A-Za-z0-9-]{0,38}(?:\/[A-Za-z0-9][A-Za-z0-9_.-]{0,99})?$/;
+const KEYS_01 = ["id", "statement", "evidence", "check", "retired"];
+const KEYS_02 = ["format", "id", "statement", "owner", "kind", "evidence", "check", "retired"];
 const FILE_NAME = /^([a-z0-9-]{3,64})\.json$/;
 const EVIDENCE_REF = {
     commit: /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/,
@@ -69,9 +83,15 @@ export function parseLesson(text, fileName) {
     }
     if (!isObject(raw))
         return { problem: "not a JSON object" };
-    const top = onlyKeys(raw, ["id", "statement", "evidence", "check", "retired"], "the lesson");
-    if (top)
-        return { problem: top };
+    if (raw.format !== undefined && raw.format !== LESSON_FORMAT_02) {
+        return { problem: `"format" must be ${LESSON_FORMAT_02}, or absent for format 0.1` };
+    }
+    const v02 = raw.format !== undefined;
+    const top = onlyKeys(raw, v02 ? KEYS_02 : KEYS_01, "the lesson");
+    if (top) {
+        const needs02 = !v02 && ("owner" in raw || "kind" in raw);
+        return { problem: needs02 ? `${top}; "owner" and "kind" need "format": "${LESSON_FORMAT_02}"` : top };
+    }
     const { id, statement, evidence, check, retired } = raw;
     if (typeof id !== "string" || !ID.test(id))
         return { problem: '"id" must be 3 to 64 of a-z, 0-9 and -' };
@@ -79,6 +99,14 @@ export function parseLesson(text, fileName) {
         return { problem: `"id" is "${id}" but the file name is ${fileName}` };
     if (typeof statement !== "string" || statement.length === 0 || statement.length > MAX_STATEMENT || !oneLine(statement)) {
         return { problem: `"statement" must be one line of 1 to ${MAX_STATEMENT} characters` };
+    }
+    if (v02) {
+        if (typeof raw.owner !== "string" || !OWNER.test(raw.owner)) {
+            return { problem: '"owner" must be one GitHub user or team, as in CODEOWNERS: @login or @org/team' };
+        }
+        if (typeof raw.kind !== "string" || !LESSON_KINDS.includes(raw.kind)) {
+            return { problem: '"kind" must be model_behaviour or codebase_invariant' };
+        }
     }
     if (!Array.isArray(evidence) || evidence.length === 0 || evidence.length > MAX_EVIDENCE) {
         return { problem: `"evidence" must list 1 to ${MAX_EVIDENCE} items` };

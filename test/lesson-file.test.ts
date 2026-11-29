@@ -21,6 +21,10 @@ const ajv = new Ajv({ allErrors: true, strict: true, strictRequired: false });
 addFormats(ajv);
 const validate = ajv.compile(schema);
 const schemaOk = (v: unknown) => validate(v) === true;
+const validate02 = ajv.compile(JSON.parse(readFileSync(join(root, "schema/lesson-0.2.schema.json"), "utf8")));
+/** The schema for the lesson's own format: 0.2 when it says so, else 0.1. */
+const schemaOkForFormat = (v: unknown) =>
+  (typeof v === "object" && v !== null && "format" in v ? validate02(v) : validate(v)) === true;
 
 const GOOD = {
   id: "no-focused-tests",
@@ -133,7 +137,8 @@ describe("lesson files shipped with Darz", () => {
     const block = /```json\n([\s\S]*?)\n```/.exec(section)?.[1];
     expect(block).toBeDefined();
     const example = JSON.parse(block as string);
-    expect(schemaOk(example)).toBe(true);
+    expect(example.format).toBe("darz-lesson-0.2");
+    expect(schemaOkForFormat(example)).toBe(true);
     expect(parseLesson(block as string, `${example.id}.json`)).toEqual({ lesson: example });
   });
 
@@ -143,7 +148,7 @@ describe("lesson files shipped with Darz", () => {
     expect(files.length).toBeGreaterThan(0);
     for (const f of files) {
       const text = readFileSync(join(dir, f), "utf8");
-      expect(schemaOk(JSON.parse(text)), f).toBe(true);
+      expect(schemaOkForFormat(JSON.parse(text)), f).toBe(true);
       const got = parseLesson(text, f);
       expect("lesson" in got, f).toBe(true);
       if ("lesson" in got) expect(got.lesson.evidence.some((e) => e.kind === "commit")).toBe(true);
