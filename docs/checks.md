@@ -370,10 +370,13 @@ This check is context: it never passes or fails.
 
 ## 7. `lessons_hold`
 
-A lesson is a rule a team has learnt, kept as a file and run as a check. Each lesson is one JSON file at `.github/darz/lessons/<id>.json`, described by [`schema/lesson-0.1.schema.json`](../schema/lesson-0.1.schema.json):
+A lesson is a rule a team has learnt, kept as a file and run as a check. Each lesson is one JSON file at `.github/darz/lessons/<id>.json`, in format 0.2, described by [`schema/lesson-0.2.schema.json`](../schema/lesson-0.2.schema.json), or in format 0.1, described by [`schema/lesson-0.1.schema.json`](../schema/lesson-0.1.schema.json):
 
+- `format`: `darz-lesson-0.2` in format 0.2. A file without it is format 0.1, which has no `owner` or `kind`, and stays valid;
 - `id`: 3 to 64 of `a-z`, `0-9` and `-`, equal to the file name without `.json`;
 - `statement`: the lesson in one sentence;
+- `owner` (format 0.2): one GitHub user or team, written as in CODEOWNERS (`@login` or `@org/team`), who answers for the lesson and decides when to retire it;
+- `kind` (format 0.2): `model_behaviour`, a mistake an agent makes, which a model upgrade can make stale; or `codebase_invariant`, a property of the code that holds whatever writes it;
 - `evidence`: one or more `{ "kind", "ref" }`, where the mistake happened. `kind` is `commit` (a full SHA), `pull_request` or `issue` (a number), or `url` (an https URL);
 - `check`: `{ "kind", "paths", "pattern", "match" }`. `kind` is `forbid` or `require`. `paths` are globs, matched against the whole path as gate patterns are. `match` is `literal` (the line contains the pattern) or `regex` (a JavaScript regular expression, compiled with the `u` flag);
 - `retired`, optional: `{ "on": "YYYY-MM-DD", "reason" }`. A retired lesson is not in force.
@@ -411,7 +414,13 @@ A reviewer approving a lesson is approving its pattern. Patterns come only from 
 - otherwise `pass` if at least one lesson is in force;
 - otherwise `context`, with reason `no_lessons`. No lessons is never a pass, and, like check 6, `context` does not change the exit code.
 
-- **Details:** the default branch's head, the commit read (`ref`), and for each lesson file: its id, file, status, reasons, the approving reviewers, the commit and pull request the approval came from, and up to 50 findings with their count.
+- **Context:** these lines name the lessons in force (approved, valid and not retired), sorted by id, with at most 10 per line. A lesson whose latest change was not approved, or whose approval could not be read, is left out, as its owner and kind are not yet the team's. The lines never change a status.
+  - Lessons whose owner is an agent identity (declared or detected), so no person answers for them. As in CODEOWNERS, `@login` is a user account, so it matches agent user accounts, never an app's `<slug>[bot]` account.
+  - Lessons owned by a team, when an agent identity is a user account: the team is reported as written and its members are not read, so whether an agent is among them is unknown.
+  - Model-behaviour lessons with their owners: after each model upgrade, replay the mistake in their evidence without the lesson, and the owner retires a lesson whose mistake does not return.
+  - Codebase invariants with their owners: candidates for the team's static analysis rules.
+  - Lessons in format 0.1, which have no owner and no kind.
+- **Details:** the default branch's head, the commit read (`ref`), and for each lesson file: its id, file, format (`0.1`, `0.2`, or null when it did not parse), owner, kind, status, reasons, the approving reviewers, the commit and pull request the approval came from, and up to 50 findings with their count.
 - **SARIF:** one result per lesson that fails or is unverifiable. A violated lesson is located at each file and line it found (a `require` lesson's file with no match at line 1); an unapproved or unverifiable one at its lesson file. A failing lesson is level `error`, an unverifiable one `warning`. The run's `properties.ref` is the commit read.
 - **`fail`:**
   - `lesson_unapproved`;

@@ -76,7 +76,7 @@ describe("package", () => {
 describe("action name", () => {
   it("action.yml and the README give the same Marketplace name", () => {
     const name = /^name:\s*(.+?)\s*$/m.exec(read("action.yml"))?.[1];
-    expect(name).toBe("DARZ Agent Gate Check");
+    expect(name).toBe("DARZ Gate Check");
     expect(read("README.md")).toContain(`listed on the Marketplace as **${name}**`);
   });
 });

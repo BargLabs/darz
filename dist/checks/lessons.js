@@ -1,12 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Barg Labs
+import { ownerKind } from "../codeowners.js";
 import { globMatches } from "../gates.js";
+import { active, parsedLesson } from "../github/lessons.js";
 import { isBotLogin, matchLogin } from "../identities.js";
 import { LESSONS_DIR, MAX_LESSONS, MAX_LESSON_FILE_READS, lineMatcher, scanText } from "../lessons.js";
 import { ReasonList } from "./reasons.js";
 import { CHECK_TITLES } from "./types.js";
 /** Findings listed per lesson, in the record and in SARIF; the count is always given. */
 export const MAX_FINDINGS_LISTED = 50;
+/** Lessons named in one context line; the rest are counted. */
+export const MAX_LESSONS_NAMED = 10;
 const STATE_SETTING = new Set(["APPROVED", "CHANGES_REQUESTED", "DISMISSED"]);
 /**
  * Was the latest change to a lesson file approved? Only by a person: on the
@@ -143,14 +147,19 @@ function approvalReads(a) {
     const pages = (r) => (r ? (r.pageEndpoints ?? [r.endpoint]) : []);
     return [a.commits.endpoint, ...pages(a.pulls), ...pages(a.reviews)].map((e) => `GET ${e}`);
 }
-/** One lesson file's result: approval first, then validity, retirement, and its check. */
+/**
+ * One lesson file's result: approval first, then validity, retirement, and
+ * its check. `inForce` is the lesson when it is approved, valid and not
+ * retired; otherwise null.
+ */
 function judgeFile(f, identities, targets, ref, read) {
     const reasons = new ReasonList();
     read.push(...approvalReads(f.approval));
     if (f.blobEndpoint)
         read.push(`GET ${f.blobEndpoint}`);
+    const parsed = parsedLesson(f);
     const out = {
-        id: f.parsed && "lesson" in f.parsed ? f.parsed.lesson.id : null,
+        id: parsed ? parsed.id : null,
         file: f.path,
         status: "unverifiable",
         reasons: [],
@@ -158,6 +167,9 @@ function judgeFile(f, identities, targets, ref, read) {
         approval: f.approval ? { commit: f.approval.commit, pullRequest: typeof f.approval.pull?.number === "number" ? f.approval.pull.number : null } : null,
         findings: [],
         findingCount: 0,
+        format: parsed ? (parsed.format === undefined ? "0.1" : "0.2") : null,
+        owner: parsed?.owner ?? null,
+        kind: parsed?.kind ?? null,
     };
     let problem = null;
     if (f.type !== "file")
@@ -171,29 +183,74 @@ function judgeFile(f, identities, targets, ref, read) {
     const approval = f.type === "file" ? judgeApproval(f.approval, identities) : null;
     if (approval?.state === "unapproved") {
         reasons.add("lesson_unapproved", `${f.path}: ${approval.why}`);
-        return { ...out, status: "fail", reasons: reasons.list(ORDER_7) };
+        return { result: { ...out, status: "fail", reasons: reasons.list(ORDER_7) }, inForce: null };
     }
     if (approval?.state === "unreadable")
         reasons.add("lesson_approval_unreadable", `${f.path}: ${approval.why}`);
     if (approval?.state === "approved")
         out.approvers = approval.approvers;
-    if (reasons.size > 0 || !f.parsed || !("lesson" in f.parsed)) {
+    if (reasons.size > 0 || parsed === null) {
         if (reasons.size === 0)
             reasons.add("lessons_unreadable", f.path);
-        return { ...out, status: "unverifiable", reasons: reasons.list(ORDER_7) };
+        return { result: { ...out, status: "unverifiable", reasons: reasons.list(ORDER_7) }, inForce: null };
     }
-    const lesson = f.parsed.lesson;
-    if (lesson.retired !== undefined)
-        return { ...out, status: "not_in_force" };
+    const lesson = active(f);
+    if (lesson === null)
+        return { result: { ...out, status: "not_in_force" }, inForce: null };
     const run = runLesson(lesson, targets, ref);
     read.push(...run.read);
-    return {
+    const result = {
         ...out,
         status: run.status,
         reasons: run.reasons.list(ORDER_7),
         findings: run.findings.slice(0, MAX_FINDINGS_LISTED),
         findingCount: run.findings.length,
     };
+    return { result, inForce: lesson };
+}
+/**
+ * Is a lesson's owner an agent identity? As in CODEOWNERS, `@login` is a user
+ * account, never an app's `<slug>[bot]` account, so only user identities can
+ * match. A team's members are not read.
+ */
+function ownedByAgent(identities, owner) {
+    return ownerKind(owner) === "user" && matchLogin(identities, owner.slice(1)) !== undefined;
+}
+function named(items) {
+    const more = items.length - MAX_LESSONS_NAMED;
+    return `${items.slice(0, MAX_LESSONS_NAMED).join(", ")}${more > 0 ? `, and ${more} more` : ""}.`;
+}
+/**
+ * Context lines on who answers for the lessons and what kind they are. Only
+ * lessons in force are named: approved, valid and not retired. A lesson whose
+ * latest change was not approved, or whose approval could not be read, is
+ * left out, as its owner and kind are not yet the team's. They never change a
+ * status.
+ */
+function ownershipContext(inForce, identities) {
+    const lessons = [...inForce].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+    const tag = (l) => `${l.id} (${l.owner})`;
+    const lines = [];
+    const agentOwned = lessons.filter((l) => l.owner !== undefined && ownedByAgent(identities, l.owner));
+    if (agentOwned.length > 0)
+        lines.push(`Lessons owned by an agent identity, so no person answers for them: ${named(agentOwned.map(tag))}`);
+    // Only user accounts can be team members, so a team can hide an agent only when an agent is a user.
+    const teamOwned = lessons.filter((l) => l.owner !== undefined && ownerKind(l.owner) === "team");
+    if (teamOwned.length > 0 && identities.some((i) => i.kind === "user")) {
+        lines.push(`Lessons owned by a team, reported as written; its members were not read, so whether an agent identity is among them is unknown: ${named(teamOwned.map(tag))}`);
+    }
+    const model = lessons.filter((l) => l.kind === "model_behaviour");
+    if (model.length > 0) {
+        lines.push(`Model-behaviour lessons, which a model upgrade can make stale: after each upgrade, replay the mistake in their evidence without the lesson, and the owner retires it if the mistake does not return: ${named(model.map(tag))}`);
+    }
+    const invariants = lessons.filter((l) => l.kind === "codebase_invariant");
+    if (invariants.length > 0) {
+        lines.push(`Codebase invariants, which hold whatever writes the code and can move into the team's static analysis rules: ${named(invariants.map(tag))}`);
+    }
+    const old = lessons.filter((l) => l.format === undefined);
+    if (old.length > 0)
+        lines.push(`Lessons in format 0.1, with no owner and no kind: ${named(old.map((l) => l.id))}`);
+    return lines;
 }
 export function checkLessonsHold(lessons, identities, repoEndpoint) {
     const fails = new ReasonList();
@@ -220,7 +277,8 @@ export function checkLessonsHold(lessons, identities, repoEndpoint) {
         unknowns.add("too_many_lessons", `${lessons.count} entries; at most ${MAX_LESSONS} are read`);
         return row("unverifiable", unknowns.list(ORDER_7));
     }
-    const results = lessons.files.map((f) => judgeFile(f, identities, lessons.targets, lessons.ref, read));
+    const judged = lessons.files.map((f) => judgeFile(f, identities, lessons.targets, lessons.ref, read));
+    const results = judged.map((j) => j.result);
     for (const r of results) {
         for (const reason of r.reasons) {
             const target = reason.code === "lesson_unapproved" || reason.code === "lesson_violated" ? fails : unknowns;
@@ -230,6 +288,7 @@ export function checkLessonsHold(lessons, identities, repoEndpoint) {
     if (identities.length === 0) {
         context.push("No agent identity was declared or detected; approvals by bot accounts and by a pull request's author were still not counted.");
     }
+    context.push(...ownershipContext(judged.flatMap((j) => (j.inForce ? [j.inForce] : [])), identities));
     if (lessons.ref !== lessons.head) {
         context.push(`Lessons were read from the default branch at ${lessons.head.slice(0, 12)} and run over ${lessons.ref.slice(0, 12)}.`);
     }
