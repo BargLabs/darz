@@ -1,6 +1,9 @@
 {
+  "format": "darz-lesson-0.2",
   "id": "client-refuses-non-get",
   "statement": "Darz's GitHub client refuses every HTTP method but GET before it touches the network.",
+  "owner": "@houman44",
+  "kind": "codebase_invariant",
   "evidence": [
     { "kind": "commit", "ref": "852138aa046cfddadca6b256f6c877f4ee51ac83" }
   ],

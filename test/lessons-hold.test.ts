@@ -14,7 +14,7 @@ import { describe, expect, it } from "vitest";
 import { type AssessOptions, assess } from "../src/assess.js";
 import type { CheckRow } from "../src/checks/types.js";
 import { main } from "../src/cli.js";
-import { MAX_LESSONS, MAX_LESSON_FILE_READS } from "../src/lessons.js";
+import { LESSON_FORMAT_02, MAX_LESSONS, MAX_LESSON_FILE_READS, parseLesson } from "../src/lessons.js";
 import { buildRecord, serializeRecord } from "../src/record.js";
 import { buildSarif } from "../src/sarif.js";
 import { FORBIDDEN, REPO, SHA, type Fixture, blobSha, fileBody, fixtureFetch, goodFixture, ok } from "./fixtures/github.js";
@@ -502,12 +502,19 @@ describe("check 7: read-only", () => {
 });
 
 describe("check 7: this repository's own lesson", () => {
-  it("validates and its pattern holds in src/github/client.ts", () => {
-    const text = readFileSync(new URL("../.github/darz/lessons/client-refuses-non-get.json", import.meta.url), "utf8");
-    const lesson = JSON.parse(text);
+  const name = "client-refuses-non-get.json";
+  const parsed = parseLesson(readFileSync(new URL(`../.github/darz/lessons/${name}`, import.meta.url), "utf8"), name);
+
+  it("validates with Darz's own validator, and its pattern holds in src/github/client.ts", () => {
+    expect(parsed).toHaveProperty("lesson");
+    if (!("lesson" in parsed)) return;
     const client = readFileSync(new URL("../src/github/client.ts", import.meta.url), "utf8");
-    expect(lesson.check.kind).toBe("require");
-    expect(client.split("\n").some((l) => l.includes(lesson.check.pattern))).toBe(true);
+    expect(parsed.lesson.check.kind).toBe("require");
+    expect(client.split("\n").some((l) => l.includes(parsed.lesson.check.pattern))).toBe(true);
+  });
+
+  it("is format 0.2, naming its owner and kind", () => {
+    expect("lesson" in parsed && parsed.lesson).toMatchObject({ format: LESSON_FORMAT_02, owner: "@houman44", kind: "codebase_invariant" });
   });
 });
 

@@ -13,6 +13,7 @@ import { fileURLToPath } from "node:url";
 import { main } from "./cli.js";
 import { EXIT_MEANING } from "./exit.js";
 import { platformFetch } from "./github/platform-fetch.js";
+import { STATEMENT_FILE } from "./intoto.js";
 export const ACTION_INPUTS = [
     "repository",
     "token",
@@ -129,9 +130,10 @@ export async function runAction(io) {
     const recordPath = join(run.outDir, "darz-record.json");
     const shaPath = join(run.outDir, "darz-record.json.sha256");
     const sarifPath = join(run.outDir, "darz.sarif");
+    const intotoPath = join(run.outDir, STATEMENT_FILE);
     // Remove this Action's own outputs from an earlier run in the same
     // workspace, so a run that stops before writing cannot report them as its own.
-    for (const p of [recordPath, shaPath, sarifPath])
+    for (const p of [recordPath, shaPath, intotoPath, sarifPath])
         rmSync(p, { force: true });
     const darzExit = await main(run.argv, {
         env: run.env,
@@ -156,6 +158,7 @@ export async function runAction(io) {
         record: recordPath,
         "record-sha256": sha256,
         sarif: sarifPath,
+        intoto: existsSync(intotoPath) ? intotoPath : "",
         pass: String(record.summary?.pass ?? 0),
         fail: String(record.summary?.fail ?? 0),
         unverifiable: String(record.summary?.unverifiable ?? 0),

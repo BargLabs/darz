@@ -83,7 +83,7 @@ describe("exit codes", () => {
 });
 
 describe("outputs", () => {
-  it("prints one line per check and writes the record, its SHA-256 and the SARIF", async () => {
+  it("prints one line per check and writes the record, its SHA-256, its in-toto Statement and the SARIF", async () => {
     const r = await cli([REPO, "--agent", "coder-agent"]);
     for (const id of [
       "gate_files_owned",
@@ -95,7 +95,12 @@ describe("outputs", () => {
     ]) {
       expect(r.stdout.split("\n").filter((l) => l.includes(id))).toHaveLength(1);
     }
-    expect(Object.keys(r.files).sort()).toEqual(["darz-record.json", "darz-record.json.sha256", "darz.sarif"]);
+    expect(Object.keys(r.files).sort()).toEqual([
+      "darz-record.intoto.json",
+      "darz-record.json",
+      "darz-record.json.sha256",
+      "darz.sarif",
+    ]);
     const record = r.files["darz-record.json"] as string;
     const { createHash } = await import("node:crypto");
     const hex = createHash("sha256").update(Buffer.from(record, "utf8")).digest("hex");
