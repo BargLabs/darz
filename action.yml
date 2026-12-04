@@ -61,6 +61,8 @@ outputs:
     description: SHA-256 of darz-record.json.
   sarif:
     description: Path of darz.sarif, for github/codeql-action/upload-sarif.
+  intoto:
+    description: Path of darz-record.intoto.json, an unsigned in-toto Statement whose predicate is the record, for a signer to wrap in a DSSE envelope. Empty when darz wrote no record.
   pass:
     description: Number of checks that passed.
   fail:

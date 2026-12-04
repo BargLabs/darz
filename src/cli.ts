@@ -10,6 +10,7 @@ import { DEFAULT_API_URL } from "./github/client.js";
 import { parseAppFlag } from "./github/snapshot.js";
 import { identityName } from "./identities.js";
 import { buildRecord, serializeRecord } from "./record.js";
+import { STATEMENT_FILE, buildStatement, serializeStatement } from "./intoto.js";
 import { buildSarif } from "./sarif.js";
 import { TOOL_NAME, TOOL_VERSION } from "./version.js";
 
@@ -215,12 +216,15 @@ export async function main(argv: string[], io: CliIo): Promise<number> {
     });
     const { bytes, sha256 } = serializeRecord(record);
     guard(bytes.toString("utf8"));
+    const statementBytes = serializeStatement(buildStatement(record, sha256));
+    guard(statementBytes.toString("utf8"));
     const sarifText = guard(`${JSON.stringify(buildSarif(assessment), null, 2)}\n`);
 
     const dir = resolve(a.out);
     mkdirSync(dir, { recursive: true });
     writeFileSync(join(dir, "darz-record.json"), bytes);
     writeFileSync(join(dir, "darz-record.json.sha256"), `${sha256}  darz-record.json\n`);
+    writeFileSync(join(dir, STATEMENT_FILE), statementBytes);
     writeFileSync(join(dir, "darz.sarif"), sarifText);
 
     const head = assessment.commitSha
@@ -239,6 +243,7 @@ export async function main(argv: string[], io: CliIo): Promise<number> {
       `agent identities: ${ids.length === 0 ? "none" : ids.map((i) => `${identityName(i)} (${i.source})`).join(", ")}\n`,
     );
     out(`record  ${join(a.out, "darz-record.json")}  sha256 ${sha256}\n`);
+    out(`in-toto ${join(a.out, STATEMENT_FILE)}  unsigned Statement, predicate the record\n`);
     out(`sarif   ${join(a.out, "darz.sarif")}\n`);
     out(`exit ${record.exitCode}: ${EXIT_MEANING[record.exitCode]}\n`);
     return record.exitCode;

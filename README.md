@@ -11,7 +11,7 @@ An agent has no gate if it can do any of these:
 
 Darz reads a repository's settings and files and reports `pass`, `fail` or `unverifiable` for each check, with the setting or file it read. It fails closed when it cannot decide, uses no AI model, and writes a record anyone can re-run.
 
-**Status: v0.5.0, early. GitHub only. Use the GitHub Action pinned to a release's full commit SHA, or install from source.**
+**Status: v0.6.0, early. GitHub only. Use the GitHub Action pinned to a release's full commit SHA, or install from source.**
 
 ## Install from source
 
@@ -61,7 +61,7 @@ Darz is read-only:
 
 ## GitHub Action
 
-Darz also runs as a GitHub Action, listed on the Marketplace as **DARZ Gate Check**: a Marketplace name cannot match a GitHub user or organization, and a user named darz exists. It reads the repository over the API and never checks out or runs its code. It makes no write call to any API: it writes the record and the SARIF file to `out-dir`, sets step outputs, and adds a job summary. To show results in code scanning, upload `darz.sarif` in a separate step, as below. That step is the only one that writes, and it needs `security-events: write`.
+Darz also runs as a GitHub Action, listed on the Marketplace as **DARZ Gate Check**: a Marketplace name cannot match a GitHub user or organization, and a user named darz exists. It reads the repository over the API and never checks out or runs its code. It makes no write call to any API: it writes the record, its SHA-256, the record as an unsigned in-toto Statement and the SARIF file to `out-dir`, sets step outputs, and adds a job summary. To show results in code scanning, upload `darz.sarif` in a separate step, as below. That step is the only one that writes, and it needs `security-events: write`.
 
 Pin the Action to the full commit SHA of a release, not to a tag: a tag can move, a commit cannot.
 
@@ -110,7 +110,7 @@ jobs:
 
 **Outputs:**
 - `exit-code`;
-- `record`, `record-sha256` and `sarif`, the file paths and the record's SHA-256;
+- `record`, `record-sha256`, `intoto` and `sarif`, the file paths and the record's SHA-256;
 - `pass`, `fail` and `unverifiable`, the counts.
 
 **The default workflow token reads less than a full check needs.** Give the job `pull-requests: read`, or check 6 cannot read merged pull requests. Even then, the workflow token cannot read classic branch protection, ruleset bypass lists or the collaborators list. The rows that depend on them come out `unverifiable`, the step does not fail, and the job summary says what to add: a token with Administration: read, such as a fine-grained token or a GitHub App installation token, passed as `token` from a secret. Check 4 also reads the installation permissions of agent apps, which needs an organisation owner's token or organisation Administration: read. Without it, check 4 says in its context that they were not checked, and decides the row as before.
@@ -271,13 +271,16 @@ A commit pin fixes an action's own files, not everything it runs. zizmor-action 
 
 ## Outputs
 
-Darz writes three files to `--out`:
+Darz writes four files to `--out`:
 
 - **`darz-record.json`:** everything read and found, as [RFC 8785](https://www.rfc-editor.org/rfc/rfc8785) canonical JSON. That includes the format (`darz-record-0.3`), the tool version, the repository, the default branch, the commit SHA read, the commit check 7 ran lessons over (`ref`), `readAt` in UTC, the options used, which endpoints returned `read`, `not_permitted` or `error`, the agent identities, and every check row. It validates against [`schema/record-0.3.schema.json`](schema/record-0.3.schema.json). Format 0.3 adds check 7 and `ref`. Records from v0.2.0 are format 0.2 and validate against [`schema/record-0.2.schema.json`](schema/record-0.2.schema.json); records from v0.1.0 are format 0.1 and validate against [`schema/record-0.1.schema.json`](schema/record-0.1.schema.json). Both are kept as released.
 - **`darz-record.json.sha256`:** the SHA-256 of those exact bytes, in `sha256sum` format.
+- **`darz-record.intoto.json`** (from v0.6.0): the record as an unsigned [in-toto Statement v1](https://github.com/in-toto/attestation/blob/main/spec/v1/statement.md), in RFC 8785 canonical JSON. Its `predicateType` is `https://barglabs.ai/darz/gate-check/record/v0.3` and its `predicate` is the record, unchanged: canonicalising the predicate again gives the bytes of `darz-record.json`. Its subjects are the commit Darz read, by `gitCommit`, named `git+https://<host>/<owner>/<repo>`, and `darz-record.json`, by the SHA-256 in `darz-record.json.sha256`. The commit subject is left out when the record has no commit, or when the host behind `--api-url` cannot be told (as in the SARIF).
 - **`darz.sarif`:** SARIF 2.1.0, with one result per `fail` (level `error`) or `unverifiable` (level `warning`) row and rule IDs `darz/<check id>`. Check 7 gives one result per failing or unverifiable lesson instead, located at the file and line a violated lesson found, or at the lesson file. For github.com, GitHub Enterprise Server (`--api-url https://<host>/api/v3`) and GHE.com it names the repository and commit it read; for any other API URL it leaves that out rather than guess. You can upload it to code scanning.
 
 The terminal summary prints one line per check.
+
+The gate check signs nothing and holds no key. To sign the Statement, wrap `darz-record.intoto.json` in a [DSSE envelope](https://github.com/in-toto/attestation/blob/main/spec/v1/envelope.md) (payload type `application/vnd.in-toto+json`) with your own signer. A signer that builds its Statement from a predicate file, such as GitHub's `actions/attest`, takes `darz-record.json` as both the subject and the predicate, with `predicate-type: https://barglabs.ai/darz/gate-check/record/v0.3`; its Statement then names the record file only, not the commit. A signature says who ran Darz. What Darz read is in the record, including any endpoint it could not read.
 
 ## Exit codes
 

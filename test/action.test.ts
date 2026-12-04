@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Barg Labs
 
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -157,7 +157,28 @@ describe("a run", () => {
     expect(out.unverifiable).toBe("0");
     expect(out.record).toMatch(/darz-record\.json$/);
     expect(out.sarif).toMatch(/darz\.sarif$/);
+    expect(out.intoto).toMatch(/darz-record\.intoto\.json$/);
     expect(out["record-sha256"]).toMatch(/^[0-9a-f]{64}$/);
+  });
+
+  // A run that stops before writing must not leave an earlier run's files to be read as its own.
+  it("removes every output an earlier run left, even when darz writes none this time", async () => {
+    const e = actionEnv({ agents: "coder-agent", merges: "0" });
+    const outDir = e.env["INPUT_OUT-DIR"] as string;
+    mkdirSync(outDir, { recursive: true });
+    const outputs = ["darz-record.json", "darz-record.json.sha256", "darz-record.intoto.json", "darz.sarif"];
+    for (const f of outputs) writeFileSync(join(outDir, f), "from an earlier run\n");
+    let stdout = "";
+    const code = await runAction({
+      env: e.env,
+      fetch: fixtureFetch(goodFixture()).fetch,
+      stdout: (s) => (stdout += s),
+      stderr: () => {},
+      now: () => new Date("2026-11-22T12:00:00Z"),
+    });
+    expect(code).toBe(1);
+    expect(stdout).toContain("without writing a record");
+    expect(outputs.filter((f) => existsSync(join(outDir, f)))).toEqual([]);
   });
 
   it("writes a job summary with one row per check", async () => {
