@@ -1,6 +1,6 @@
 {
-  "name": "darz",
-  "version": "0.6.1",
+  "name": "@barglabs/darz",
+  "version": "0.6.2",
   "description": "Read-only check of whether a GitHub repository's gate holds against AI coding agents.",
   "license": "Apache-2.0",
   "repository": {

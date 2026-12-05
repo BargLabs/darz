@@ -11,24 +11,24 @@ An agent has no gate if it can do any of these:
 
 Darz reads a repository's settings and files and reports `pass`, `fail` or `unverifiable` for each check, with the setting or file it read. It fails closed when it cannot decide, uses no AI model, and writes a record anyone can re-run.
 
-**Status: v0.6.1, early. GitHub only. Use the GitHub Action pinned to a release's full commit SHA, install the CLI from npm, or install from source.**
+**Status: v0.6.2, early. GitHub only. Use the GitHub Action pinned to a release's full commit SHA, install the CLI from npm, or install from source.**
 
 ## Install from npm
 
-You need Node 22 or later.
+The package is `@barglabs/darz`; the command it installs is `darz`. You need Node 22 or later.
 
 ```sh
-npm install --global darz@0.6.1
+npm install --global @barglabs/darz@0.6.2
 darz --help
 ```
 
 Or run a pinned version without installing it:
 
 ```sh
-npx darz@0.6.1 --help
+npx @barglabs/darz@0.6.2 --help
 ```
 
-Each version is published from this repository's release workflow with npm provenance, which links the package to the commit and workflow run that built it. To verify it, run `npm audit signatures` in a project that installs `darz`.
+Each version is published from this repository's release workflow with npm provenance, which links the package to the commit and workflow run that built it. To verify it, run `npm audit signatures` in a project that installs `@barglabs/darz`.
 
 ## Install from source
 

@@ -1,6 +1,6 @@
 name: release
 
-# Publishes the npm package `darz` with provenance: the built CLI (dist/), the
+# Publishes the npm package `@barglabs/darz` with provenance: the built CLI (dist/), the
 # record and lesson schemas (schema/), the README and the licence.
 #
 # Runs on a version tag, or by hand on a version tag, and only in BargLabs/darz:
@@ -10,7 +10,7 @@ name: release
 # with this exact tarball skips the publish, and a different tarball under that
 # version refuses.
 #
-# Secrets: none, once npm's trusted publisher for `darz` is set to BargLabs/darz,
+# Secrets: none, once npm's trusted publisher for `@barglabs/darz` is set to BargLabs/darz,
 # this file (release.yml) and the `release` environment. npm then accepts this
 # workflow's OIDC token in place of a stored token, so renaming this file or the
 # environment breaks the publish until the trusted publisher is updated to match.
@@ -87,8 +87,9 @@ jobs:
 
       - name: The build is the release
         run: |
+          name=$(node -p 'require("./package.json").name')
           version=$(node -p 'require("./package.json").version')
-          echo "darz $version"
+          echo "$name $version"
           test "$GITHUB_REF_TYPE" = tag || { echo "run this on a version tag, not the $GITHUB_REF_TYPE $GITHUB_REF_NAME"; exit 1; }
           test "$GITHUB_REF_NAME" = "v$version" || { echo "tag $GITHUB_REF_NAME is not v$version"; exit 1; }
           for f in src/version.ts dist/version.js; do
@@ -103,12 +104,13 @@ jobs:
           # under that version refuses.
           local_integrity=$(npm pack --dry-run --json | node -e 'console.log(JSON.parse(require("fs").readFileSync(0, "utf8"))[0].integrity)')
           echo "npm pack integrity $local_integrity"
-          published=$(npm view "darz@$version" dist.integrity 2>/dev/null || true)
+          published=$(npm view "$name@$version" dist.integrity 2>/dev/null || true)
           if [ -n "$published" ]; then
-            test "$published" = "$local_integrity" || { echo "npm serves a different darz@$version ($published)"; exit 1; }
-            echo "darz@$version is already on npm with this integrity: the publish is skipped"
+            test "$published" = "$local_integrity" || { echo "npm serves a different $name@$version ($published)"; exit 1; }
+            echo "$name@$version is already on npm with this integrity: the publish is skipped"
             echo "NPM_PUBLISHED=1" >> "$GITHUB_ENV"
           fi
+          echo "NAME=$name" >> "$GITHUB_ENV"
           echo "VERSION=$version" >> "$GITHUB_ENV"
           echo "INTEGRITY=$local_integrity" >> "$GITHUB_ENV"
 
@@ -128,9 +130,9 @@ jobs:
       - name: npm serves the published version
         run: |
           for i in $(seq 1 90); do
-            served=$(npm view "darz@$VERSION" dist.integrity 2>/dev/null || true)
-            if [ "$served" = "$INTEGRITY" ]; then echo "npm serves darz@$VERSION ($served)"; exit 0; fi
+            served=$(npm view "$NAME@$VERSION" dist.integrity 2>/dev/null || true)
+            if [ "$served" = "$INTEGRITY" ]; then echo "npm serves $NAME@$VERSION ($served)"; exit 0; fi
             sleep 10
           done
-          echo "npm does not serve darz@$VERSION with integrity $INTEGRITY after 15 minutes"
+          echo "npm does not serve $NAME@$VERSION with integrity $INTEGRITY after 15 minutes"
           exit 1
