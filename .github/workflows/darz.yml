@@ -14,6 +14,6 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: BargLabs/darz@f6bfbfcce397a63864f2db992a3243692afca21e # v0.6.0
+      - uses: BargLabs/darz@7b32513ae0dccb3dde8af0dff69251a1700bf9ff # v0.6.2
         with:
           fail-on: never
