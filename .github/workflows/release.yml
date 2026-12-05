@@ -1,0 +1,136 @@
+name: release
+
+# Publishes the npm package `darz` with provenance: the built CLI (dist/), the
+# record and lesson schemas (schema/), the README and the licence.
+#
+# Runs on a version tag, or by hand on a version tag, and only in BargLabs/darz:
+# a copy of this file anywhere else skips the job. It refuses unless the tag is
+# the version in package.json, src/version.ts and dist/version.js, and dist/ is
+# exactly what the build makes. It can be re-run: a version npm already serves
+# with this exact tarball skips the publish, and a different tarball under that
+# version refuses.
+#
+# Secrets: none, once npm's trusted publisher for `darz` is set to BargLabs/darz,
+# this file (release.yml) and the `release` environment. npm then accepts this
+# workflow's OIDC token in place of a stored token, so renaming this file or the
+# environment breaks the publish until the trusted publisher is updated to match.
+#
+# First publish only: npm sets a trusted publisher only for a package that
+# already exists. For that one publish, an `NPM_TOKEN` secret in the `release`
+# environment (a granular token limited to publishing) is used when present,
+# still with provenance. Once the trusted publisher is set, the token is deleted
+# from npm and from the environment, and this workflow publishes without it.
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    if: github.repository == 'BargLabs/darz'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: release
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          cache: pnpm
+          registry-url: 'https://registry.npmjs.org'
+
+      # setup-node writes an _authToken line into .npmrc, and npm skips the OIDC
+      # exchange while one is present. With no stored token the line is removed
+      # and its absence checked. With the first-publish token the line stays: it
+      # reads NODE_AUTH_TOKEN, which the publish step sets from that token.
+      - name: Choose how npm authenticates
+        env:
+          STORED_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          npmrc="${NPM_CONFIG_USERCONFIG:-$HOME/.npmrc}"
+          if [ -z "$STORED_TOKEN" ]; then
+            for config in "$npmrc" .npmrc; do
+              if [ -f "$config" ]; then
+                sed -i '/_authToken/d' "$config"
+              fi
+            done
+            if grep -rl '_authToken' "$npmrc" .npmrc 2>/dev/null | grep -q .; then
+              echo "_authToken present after the strip; npm would skip the OIDC exchange" >&2
+              exit 1
+            fi
+            echo "npm authenticates with this workflow's OIDC token (trusted publishing)"
+          else
+            echo "npm authenticates with NPM_TOKEN from the release environment: first publish only"
+          fi
+
+      # Node 22 ships an npm without trusted publishing; it needs 11.5.1 or later.
+      - name: Require an npm CLI with trusted-publishing support
+        run: |
+          npm install --global npm@11.5.1
+          test "$(npm --version)" = "11.5.1"
+
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm typecheck
+      - name: Test (includes the package contents and one version everywhere)
+        run: pnpm test
+      - run: pnpm build
+
+      - name: The build is the release
+        run: |
+          version=$(node -p 'require("./package.json").version')
+          echo "darz $version"
+          test "$GITHUB_REF_TYPE" = tag || { echo "run this on a version tag, not the $GITHUB_REF_TYPE $GITHUB_REF_NAME"; exit 1; }
+          test "$GITHUB_REF_NAME" = "v$version" || { echo "tag $GITHUB_REF_NAME is not v$version"; exit 1; }
+          for f in src/version.ts dist/version.js; do
+            grep -qx "export const TOOL_VERSION = \"$version\";" "$f" || { echo "$f does not name $version"; exit 1; }
+          done
+          git status --porcelain -- dist
+          test -z "$(git status --porcelain -- dist)" || { echo "dist/ is not what the build makes"; exit 1; }
+          test "$(node dist/bin.js --version)" = "darz $version"
+          # A version npm already serves is published again only by a re-run: it
+          # must be this exact package (the same tarball integrity, which npm pack
+          # reproduces), and then the publish is skipped. A different package
+          # under that version refuses.
+          local_integrity=$(npm pack --dry-run --json | node -e 'console.log(JSON.parse(require("fs").readFileSync(0, "utf8"))[0].integrity)')
+          echo "npm pack integrity $local_integrity"
+          published=$(npm view "darz@$version" dist.integrity 2>/dev/null || true)
+          if [ -n "$published" ]; then
+            test "$published" = "$local_integrity" || { echo "npm serves a different darz@$version ($published)"; exit 1; }
+            echo "darz@$version is already on npm with this integrity: the publish is skipped"
+            echo "NPM_PUBLISHED=1" >> "$GITHUB_ENV"
+          fi
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          echo "INTEGRITY=$local_integrity" >> "$GITHUB_ENV"
+
+      - name: Publish to npm with provenance
+        if: env.NPM_PUBLISHED != '1'
+        env:
+          STORED_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          if [ -n "$STORED_TOKEN" ]; then
+            NODE_AUTH_TOKEN="$STORED_TOKEN" npm publish --provenance --access public
+          else
+            npm publish --provenance --access public
+          fi
+
+      # npm processes a publish before serving it. Wait up to 15 minutes, and
+      # require the version npm serves to be this package.
+      - name: npm serves the published version
+        run: |
+          for i in $(seq 1 90); do
+            served=$(npm view "darz@$VERSION" dist.integrity 2>/dev/null || true)
+            if [ "$served" = "$INTEGRITY" ]; then echo "npm serves darz@$VERSION ($served)"; exit 0; fi
+            sleep 10
+          done
+          echo "npm does not serve darz@$VERSION with integrity $INTEGRITY after 15 minutes"
+          exit 1

@@ -59,8 +59,9 @@ describe("README", () => {
 
 describe("package", () => {
   const pkg = JSON.parse(read("package.json"));
-  it("stays private, Apache-2.0, with no runtime dependencies", () => {
-    expect(pkg.private).toBe(true);
+  // Published to npm from the public repository; test/package.test.ts holds the rest.
+  it("is publishable, Apache-2.0, with no runtime dependencies", () => {
+    expect(pkg.private).toBeUndefined();
     expect(pkg.license).toBe("Apache-2.0");
     expect(Object.keys(pkg.dependencies ?? {})).toEqual([]);
     expect(pkg.version).toBe(TOOL_VERSION);
