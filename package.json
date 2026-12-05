@@ -1,9 +1,27 @@
 {
   "name": "darz",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "description": "Read-only check of whether a GitHub repository's gate holds against AI coding agents.",
   "license": "Apache-2.0",
-  "private": true,
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/BargLabs/darz.git"
+  },
+  "homepage": "https://github.com/BargLabs/darz#readme",
+  "bugs": {
+    "url": "https://github.com/BargLabs/darz/issues"
+  },
+  "keywords": [
+    "github",
+    "ci",
+    "branch-protection",
+    "rulesets",
+    "codeowners",
+    "ai-agents",
+    "coding-agents",
+    "governance",
+    "security"
+  ],
   "type": "module",
   "bin": {
     "darz": "dist/bin.js"
@@ -14,6 +32,10 @@
   ],
   "engines": {
     "node": ">=22"
+  },
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
   },
   "packageManager": "pnpm@11.5.3",
   "scripts": {
