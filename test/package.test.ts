@@ -33,8 +33,8 @@ describe("the package tarball", () => {
     .map((f) => f.replace(/^package\//, ""))
     .sort();
 
-  it("is one tarball named for the version", () => {
-    expect(tarballs).toEqual([`darz-${pkg.version}.tgz`]);
+  it("is one tarball named for the package and version", () => {
+    expect(tarballs).toEqual([`barglabs-darz-${pkg.version}.tgz`]);
   });
   it("holds only the built tool, the schemas, the README, the licence and package.json", () => {
     expect(packed.filter((f) => !ALLOWED(f))).toEqual([]);
@@ -58,7 +58,9 @@ describe("the package tarball", () => {
 
 describe("package.json", () => {
   it("is publishable to npm with provenance, from the public repository", () => {
-    expect(pkg.name).toBe("darz");
+    // npm refuses the unscoped name darz as too similar to existing packages;
+    // the scope is the studio's npm organisation. The command is still darz.
+    expect(pkg.name).toBe("@barglabs/darz");
     expect(pkg.private).toBeUndefined();
     expect(pkg.repository).toEqual({ type: "git", url: "git+https://github.com/BargLabs/darz.git" });
     expect(pkg.homepage).toBe("https://github.com/BargLabs/darz#readme");
@@ -79,12 +81,13 @@ describe("one version everywhere", () => {
     expect(TOOL_VERSION).toBe(pkg.version);
     expect(built).toBe(pkg.version);
   });
-  it("the README's status line and every darz@ pin name that version", () => {
+  it("the README's status line and every package pin name that version", () => {
     const readme = read("README.md");
     expect(readme).toContain(`**Status: v${pkg.version},`);
-    const pins = [...readme.matchAll(/\bdarz@(\d+\.\d+\.\d+)\b/g)].map((m) => m[1]);
+    const pins = [...readme.matchAll(/(\S*)\bdarz@(\d+\.\d+\.\d+)\b/g)];
     expect(pins.length).toBeGreaterThan(0);
-    expect(new Set(pins)).toEqual(new Set([pkg.version]));
+    expect(pins.filter((m) => m[1] !== "@barglabs/").map((m) => m[0])).toEqual([]);
+    expect(new Set(pins.map((m) => m[2]))).toEqual(new Set([pkg.version]));
   });
 });
 
@@ -112,6 +115,12 @@ describe("the release workflow", () => {
   it("publishes with provenance and public access, and skips a version npm already serves with this tarball", () => {
     expect(wf).toContain("npm publish --provenance --access public");
     expect(wf).toContain("dist.integrity");
+  });
+  it("looks the package up on npm by the name in package.json", () => {
+    expect(wf).toContain(`name=$(node -p 'require("./package.json").name')`);
+    expect(wf).not.toMatch(/npm view "darz@/);
+    expect(wf).toContain('npm view "$name@$version" dist.integrity');
+    expect(wf).toContain('npm view "$NAME@$VERSION" dist.integrity');
   });
   it("uses the first-publish token only when one is stored, and strips npm's token line otherwise", () => {
     expect(wf).toContain("STORED_TOKEN: ${{ secrets.NPM_TOKEN }}");
