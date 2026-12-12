@@ -9,9 +9,11 @@ import {
   type GateSet,
   MAX_CANDIDATE_READS,
   MAX_MERGE_CANDIDATE_READS,
+  differsOnlyInVersion,
   holdsTestSettings,
   isCandidatePath,
   isGatePathForChange,
+  isVersionOnlyPatch,
 } from "../gates.js";
 import type { GitHubClient, ReadResult } from "./client.js";
 import type {
@@ -553,6 +555,12 @@ export interface CandidateChange {
   path: string;
   at: "merge" | "blob" | "parent";
   blob?: string;
+  /**
+   * A modified package.json whose patch changes only a `"version"` line. It is
+   * also read at the merge commit's first parent, to tell whether the top-level
+   * version is all that changed.
+   */
+  versionBump?: true;
 }
 
 /**
@@ -567,7 +575,8 @@ export function candidateChanges(files: readonly PullFileData[], gates: GateSet)
   for (const f of files) {
     const path = f.filename;
     if (needsRead(path)) {
-      if (f.status !== "removed") out.set(path, { path, at: "merge" });
+      if (f.status === "modified" && isVersionOnlyPatch(path, f.patch)) out.set(path, { path, at: "merge", versionBump: true });
+      else if (f.status !== "removed") out.set(path, { path, at: "merge" });
       else if (typeof f.sha === "string" && HEX_SHA.test(f.sha)) out.set(path, { path, at: "blob", blob: f.sha });
       else out.set(path, { path, at: "parent" });
     }
@@ -578,7 +587,8 @@ export function candidateChanges(files: readonly PullFileData[], gates: GateSet)
 
 export interface CandidateAtMerge {
   path: string;
-  state: "gate" | "not_gate" | "unreadable";
+  /** `version_only`: it held test settings, and only its top-level version changed. */
+  state: "gate" | "not_gate" | "unreadable" | "version_only";
   why?: string;
 }
 
@@ -613,7 +623,11 @@ export async function readCandidatesAtMerges(
     if (plan.changes.length === 0) continue;
     const sha = typeof plan.mergeSha === "string" && HEX_SHA.test(plan.mergeSha) ? plan.mergeSha : null;
     const readable = plan.changes.filter((c) => c.at === "blob" || sha !== null);
-    const cost = readable.length + (sha !== null && readable.some((c) => c.at === "parent") ? 1 : 0);
+    // A version bump costs a second read, of the file before the merge, made
+    // only if the file held test settings at the merge; its budget is kept either way.
+    const bumps = sha === null ? 0 : readable.filter((c) => c.versionBump).length;
+    const needsParent = sha !== null && readable.some((c) => c.at === "parent" || c.versionBump);
+    const cost = readable.length + bumps + (needsParent ? 1 : 0);
     if (exhausted || cost > budget) {
       exhausted = true;
       out.set(plan.number, { state: "over_cap" });
@@ -655,12 +669,32 @@ async function readOnePlan(
     if (holds === null) return { path, state: "unreadable", why: "not parseable" };
     return { path, state: holds ? "gate" : "not_gate" };
   };
-  const atRef = async (path: string, ref: string, missing: string): Promise<CandidateAtMerge> => {
+  const textAt = async (path: string, ref: string): Promise<{ text: string | null; absent: boolean }> => {
     const endpoint = `${R}/contents/${encodePath(path)}?ref=${ref}`;
     endpoints.push(ep(endpoint));
     const r = await client.get<ContentData>(endpoint, "file");
-    if (r.state === "read" && r.absent) return { path, state: "unreadable", why: missing };
-    return judge(path, r.state === "read" ? decodeContent(r.data) : null, "not read");
+    if (r.state === "read" && r.absent) return { text: null, absent: true };
+    return { text: r.state === "read" ? decodeContent(r.data) : null, absent: false };
+  };
+  const atRef = async (path: string, ref: string, missing: string): Promise<CandidateAtMerge> => {
+    const { text, absent } = await textAt(path, ref);
+    if (absent) return { path, state: "unreadable", why: missing };
+    return judge(path, text, "not read");
+  };
+  /**
+   * A file that held test settings at the merge is a gate change unless the
+   * file before the merge is the same but for its top-level version. Any read
+   * that fails leaves it a gate change, as it was without this read.
+   */
+  const versionBump = async (path: string, mergeSha: string): Promise<CandidateAtMerge> => {
+    const { text: after, absent } = await textAt(path, mergeSha);
+    if (absent) return { path, state: "unreadable", why: "not found at the merge commit" };
+    const judged = judge(path, after, "not read");
+    if (judged.state !== "gate" || after === null) return judged;
+    const p = await parentSha(mergeSha);
+    if (p === null) return judged;
+    const { text: before } = await textAt(path, p);
+    return before !== null && differsOnlyInVersion(before, after) ? { path, state: "version_only" } : judged;
   };
   const results = await Promise.all(
     changes.map(async (c): Promise<CandidateAtMerge> => {
@@ -675,6 +709,7 @@ async function readOnePlan(
         return judge(c.path, text, "not read");
       }
       if (sha === null) return { path: c.path, state: "unreadable", why: "no merge commit SHA" };
+      if (c.at === "merge" && c.versionBump) return versionBump(c.path, sha);
       if (c.at === "merge") return atRef(c.path, sha, "not found at the merge commit");
       const p = await parentSha(sha);
       if (p === null) return { path: c.path, state: "unreadable", why: "merge commit's parent not read" };

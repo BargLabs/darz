@@ -122,6 +122,16 @@ export function deniedState(
   return null;
 }
 
+/**
+ * When to retry, as the latest response refused for rate limiting gave it: the
+ * raw `retry-after` and `x-ratelimit-reset` header values, each only if sent.
+ * Not part of any read's log entry, so the record does not change.
+ */
+export interface RateLimitRetry {
+  retryAfter?: string;
+  rateLimitReset?: string;
+}
+
 export class ReadOnlyViolation extends Error {
   constructor(method: string) {
     super(`darz is read-only: refused ${method.toUpperCase()}; only GET is allowed`);
@@ -139,6 +149,7 @@ export class GitHubClient {
   readonly #concurrency: number;
   #inFlight = 0;
   readonly #waiting: Array<() => void> = [];
+  #retry: RateLimitRetry | null = null;
 
   constructor(opts: GitHubClientOptions) {
     this.apiUrl = (opts.apiUrl ?? DEFAULT_API_URL).replace(/\/+$/, "");
@@ -167,6 +178,11 @@ export class GitHubClient {
   /** Every endpoint read so far, without response bodies. */
   log(): ReadLogEntry[] {
     return this.#log.map((e) => ({ ...e }));
+  }
+
+  /** The retry headers of the latest read refused for rate limiting, or null when none was. */
+  rateLimitRetry(): RateLimitRetry | null {
+    return this.#retry === null ? null : { ...this.#retry };
   }
 
   /** The one entry point to the network. Throws on any method other than GET. */
@@ -388,7 +404,17 @@ export class GitHubClient {
       return { result: { endpoint, state: "error", status, errorKind: "http_status" }, next: null, location: res.headers.get("location") };
     }
     const denied = deniedState(res);
-    if (denied) return { result: { endpoint, status, ...denied }, next: null };
+    if (denied) {
+      if (denied.state === "error") {
+        const retry: RateLimitRetry = {};
+        const after = res.headers.get("retry-after");
+        const reset = res.headers.get("x-ratelimit-reset");
+        if (after !== null) retry.retryAfter = after;
+        if (reset !== null) retry.rateLimitReset = reset;
+        this.#retry = retry;
+      }
+      return { result: { endpoint, status, ...denied }, next: null };
+    }
     if (status === 404) {
       if (kind === "settings") return { result: { endpoint, state: "not_permitted", status }, next: null };
       if (kind === "file") return { result: { endpoint, state: "read", status, absent: true }, next: null };

@@ -99,13 +99,56 @@ describe("check 1: gate_files_owned", () => {
     expect(codes(r)).toEqual(["code_owner_review_not_required"]);
   });
 
-  it("with no CODEOWNERS file, the gate files are unowned", async () => {
+  it("with no CODEOWNERS file and three gate files, fails with no_codeowners_file naming them, not gate_files_unowned", async () => {
     const fx = goodFixture();
     fx.codeowners = {};
-    fx.tree = tree([".github/workflows/ci.yml", "README.md"]);
+    fx.tree = tree([".github/workflows/ci.yml", ".github/workflows/release.yml", "README.md", "vitest.config.ts"]);
     const r = row(await run(fx), "gate_files_owned");
     expect(r.status).toBe("fail");
-    expect(r.reasons.find((x) => x.code === "gate_files_unowned")?.subjects).toEqual([".github/workflows/ci.yml"]);
+    expect(codes(r)).toEqual(["no_codeowners_file"]);
+    expect(r.reasons.find((x) => x.code === "no_codeowners_file")?.subjects).toEqual([
+      ".github/workflows/ci.yml",
+      ".github/workflows/release.yml",
+      "vitest.config.ts",
+    ]);
+    expect(r.details?.codeownersFile).toBeNull();
+  });
+
+  it("with no CODEOWNERS file and no gate files, fails with no_codeowners_file and no subjects, as before", async () => {
+    const fx = goodFixture();
+    fx.codeowners = {};
+    fx.tree = tree(["README.md", "src/index.ts"]);
+    const r = row(await run(fx), "gate_files_owned");
+    expect(r.status).toBe("fail");
+    expect(r.reasons).toEqual([expect.objectContaining({ code: "no_codeowners_file" })]);
+    expect(r.reasons[0]?.subjects).toBeUndefined();
+  });
+
+  it("with no CODEOWNERS file and the tree unreadable, gives no_codeowners_file and stays unverifiable", async () => {
+    const fx = goodFixture();
+    fx.codeowners = {};
+    fx.tree = SERVER_ERROR;
+    const r = row(await run(fx), "gate_files_owned");
+    expect(r.status).toBe("unverifiable");
+    expect(codes(r)).toEqual(expect.arrayContaining(["no_codeowners_file", "tree_unreadable"]));
+  });
+
+  it("a CODEOWNERS file that leaves one gate file unowned still gives gate_files_unowned, not no_codeowners_file", async () => {
+    const fx = goodFixture();
+    fx.codeowners = { ".github/CODEOWNERS": ok(fileBody(".github/CODEOWNERS", "/.github/ @alice\n")) };
+    const r = row(await run(fx), "gate_files_owned");
+    expect(r.status).toBe("fail");
+    expect(codes(r)).toEqual(["gate_files_unowned"]);
+    expect(r.reasons[0]?.subjects).toEqual(["vitest.config.ts"]);
+  });
+
+  it("a CODEOWNERS file that could not be read is not \"no file\": codeowners_unreadable, no no_codeowners_file", async () => {
+    const fx = goodFixture();
+    fx.codeowners = { ".github/CODEOWNERS": SERVER_ERROR };
+    const r = row(await run(fx), "gate_files_owned");
+    expect(r.status).toBe("unverifiable");
+    expect(codes(r)).toContain("codeowners_unreadable");
+    expect(codes(r)).not.toContain("no_codeowners_file");
   });
 
   it("uses .github/CODEOWNERS over a root CODEOWNERS", async () => {
@@ -351,6 +394,52 @@ describe("no agent identities: checks 3, 4 and 6 never pass on an empty set", ()
 });
 
 describe("check 4: agents_cannot_bypass", () => {
+  const NO_RULES = "No ruleset or classic branch protection applies to the default branch, so there are no rules to bypass. Checks 2 and 5 report the missing rules.";
+
+  it("passes on a branch with no rules, and says there are no rules to bypass", async () => {
+    const fx = withRules(goodFixture(), []);
+    fx.branch = ok({ name: "main", commit: { sha: SHA }, protected: false });
+    const a = await run(fx);
+    const r = row(a, "agents_cannot_bypass");
+    expect(r.status).toBe("pass");
+    expect(r.context).toContain(NO_RULES);
+    expect(codes(row(a, "human_review_required"))).toEqual(["no_pull_request_rule"]);
+    expect(codes(row(a, "required_checks_fail_closed"))).toEqual(["no_required_checks"]);
+  });
+
+  it("does not say there are no rules when a ruleset applies", async () => {
+    const r = row(await run(goodFixture()), "agents_cannot_bypass");
+    expect(r.status).toBe("pass");
+    expect(r.context).not.toContain(NO_RULES);
+  });
+
+  it("does not say there are no rules when only classic protection applies", async () => {
+    const fx = withRules(goodFixture(), []);
+    fx.rulesets = {};
+    fx.classic = classicProtection({ reviews: {}, contexts: ["test"] });
+    const r = row(await run(fx), "agents_cannot_bypass");
+    expect(r.context).not.toContain(NO_RULES);
+  });
+
+  it("does not say there are no rules when classic protection could not be read", async () => {
+    const fx = withRules(goodFixture(), []);
+    fx.rulesets = {};
+    fx.classic = FORBIDDEN;
+    const r = row(await run(fx), "agents_cannot_bypass");
+    expect(r.status).toBe("unverifiable");
+    expect(r.context).not.toContain(NO_RULES);
+  });
+
+  it("does not say there are no rules when the rules could not be read", async () => {
+    const fx = goodFixture();
+    fx.branch = ok({ name: "main", commit: { sha: SHA }, protected: false });
+    fx.rules = FORBIDDEN;
+    fx.rulesets = {};
+    const r = row(await run(fx), "agents_cannot_bypass");
+    expect(r.status).toBe("unverifiable");
+    expect(r.context).not.toContain(NO_RULES);
+  });
+
   it("a ruleset response without bypass_actors is unverifiable, not fail and not pass", async () => {
     const fx = goodFixture();
     fx.rulesets = { 42: ruleset(42, undefined) };
@@ -587,10 +676,12 @@ describe("check 6: agent_merges_touching_gates", () => {
           mergedAt: "2026-11-17T12:00:00Z",
           gateFilesChanged: [".github/workflows/ci.yml"],
           candidatesUnknown: [],
+          candidatesVersionOnly: [],
           fileListTruncated: false,
           approvers: ["alice"],
         },
       ],
+      dependencyBotMergesNotCounted: 0,
     });
   });
 
@@ -695,21 +786,21 @@ describe("agent identities", () => {
     const fx = goodFixture();
     fx.collaborators = [[collaborator("alice", "admin"), collaborator("ci-helper[bot]", "write", "Bot")]];
     fx.codeowners = { ".github/CODEOWNERS": ok(fileBody(".github/CODEOWNERS", "* @alice\n/docs/ @docs-writer[bot]\n")) };
-    fx.pulls = [{ number: 5, author: "dependabot[bot]", files: [["package.json"]] }];
+    fx.pulls = [{ number: 5, author: "coder-bot[bot]", files: [["package.json"]] }];
     const a = await run(fx, { agents: [] });
     expect(a.identities.map((i) => [i.slug, i.source, i.foundIn])).toEqual([
       ["ci-helper", "detected", ["collaborators"]],
-      ["dependabot", "detected", ["merge_authors"]],
+      ["coder-bot", "detected", ["merge_authors"]],
       ["docs-writer", "detected", ["codeowners"]],
     ]);
   });
 
   it("a declared agent also detected keeps both sources", async () => {
     const fx = goodFixture();
-    fx.pulls = [{ number: 5, author: "dependabot[bot]", files: [["package.json"]] }];
-    const a = await run(fx, { agents: [], agentApps: ["dependabot"] });
+    fx.pulls = [{ number: 5, author: "coder-bot[bot]", files: [["package.json"]] }];
+    const a = await run(fx, { agents: [], agentApps: ["coder-bot"] });
     expect(a.identities).toEqual([
-      expect.objectContaining({ kind: "app", slug: "dependabot", source: "declared", foundIn: ["flag", "merge_authors"] }),
+      expect.objectContaining({ kind: "app", slug: "coder-bot", source: "declared", foundIn: ["flag", "merge_authors"] }),
     ]);
   });
 

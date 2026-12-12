@@ -3,7 +3,7 @@
 
 import { evaluate, orgMembershipLogins, roleNamesCanMatter } from "./checks/evaluate.js";
 import type { CheckRow } from "./checks/types.js";
-import { type FetchLike, GitHubClient, type ReadLogEntry, type ReadResult } from "./github/client.js";
+import { type FetchLike, GitHubClient, type RateLimitRetry, type ReadLogEntry, type ReadResult } from "./github/client.js";
 import type { AppData, InstallationData, OrgMembershipData } from "./github/types.js";
 import { GraphQLReader, type RulesetRolesRead, readRulesetRoles } from "./github/graphql.js";
 import { type LessonsRead, readLessons } from "./github/lessons.js";
@@ -20,7 +20,14 @@ import {
   readSnapshot,
 } from "./github/snapshot.js";
 import { gateSet } from "./gates.js";
-import { type AgentIdentity, type AppIdConflict, type AppSlugShare, collectIdentities, finaliseIdentities, matchLogin } from "./identities.js";
+import {
+  type AgentIdentity,
+  type AppIdConflict,
+  type AppSlugShare,
+  agentMergeAuthor,
+  collectIdentities,
+  finaliseIdentities,
+} from "./identities.js";
 import { TOOL_NAME, TOOL_VERSION } from "./version.js";
 
 export interface AssessOptions {
@@ -72,6 +79,12 @@ export interface Assessment {
   reads: ReadEntry[];
   identities: AgentIdentity[];
   checks: CheckRow[];
+  /** The repository read itself was refused for rate limiting: not an unreadable repository. Not in the record. */
+  repositoryRateLimited?: boolean;
+  /** How many reads GitHub refused for rate limiting in this run. Not in the record. */
+  rateLimitedReads?: number;
+  /** When to retry, from the latest refused response's headers. Not in the record. */
+  rateLimitRetry?: RateLimitRetry | null;
 }
 
 export const DEFAULT_MERGES = 50;
@@ -130,7 +143,7 @@ export async function assess(o: AssessOptions): Promise<Assessment> {
 
     const agentPulls = snap.merges.merged.flatMap((p) => {
       const login = p.user?.login;
-      return typeof login === "string" && typeof p.number === "number" && matchLogin(identities, login) ? [p.number] : [];
+      return typeof login === "string" && typeof p.number === "number" && agentMergeAuthor(identities, login) ? [p.number] : [];
     });
     const details = await Promise.all(agentPulls.map((n) => readPullDetail(client, snap, n)));
     agentPulls.forEach((n, i) => pullDetails.set(n, details[i] as PullDetail));
@@ -174,6 +187,8 @@ export async function assess(o: AssessOptions): Promise<Assessment> {
   // Check 7 reads lesson files at the default branch's head, always, so a pull
   // request checked with --ref cannot remove the lesson that judges it.
   const lessons: LessonsRead = await readLessons(client, snap, o.ref ?? null);
+  const reads: ReadEntry[] = [...client.log().map((e) => ({ ...e, endpoint: `GET ${e.endpoint}` })), ...graphqlLog];
+  const refused = reads.filter((e) => e.errorKind === "rate_limited");
   const checks = evaluate({
     snap,
     identities,
@@ -188,6 +203,7 @@ export async function assess(o: AssessOptions): Promise<Assessment> {
     ...(orgInstallations !== undefined ? { orgInstallations } : {}),
     ...(rulesetRoles !== undefined ? { rulesetRoles } : {}),
     lessons,
+    rateLimited: new Set(refused.map((e) => e.endpoint)),
   });
 
   const c = snap.classic;
@@ -199,7 +215,6 @@ export async function assess(o: AssessOptions): Promise<Assessment> {
         ? { state: "absent", basis: c.why }
         : { state: "unreadable", basis: "not_permitted_or_error" };
 
-  const reads: ReadEntry[] = [...client.log().map((e) => ({ ...e, endpoint: `GET ${e.endpoint}` })), ...graphqlLog];
   return {
     repository: `${parsed.owner}/${parsed.name}`,
     apiUrl: client.apiUrl,
@@ -214,5 +229,8 @@ export async function assess(o: AssessOptions): Promise<Assessment> {
     reads,
     identities,
     checks,
+    repositoryRateLimited: !snap.repositoryReadable && snap.repo.state === "error" && snap.repo.errorKind === "rate_limited",
+    rateLimitedReads: refused.length,
+    rateLimitRetry: client.rateLimitRetry(),
   };
 }

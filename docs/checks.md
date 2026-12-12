@@ -11,6 +11,7 @@ Rules that hold for every check:
   - `read`;
   - `not_permitted`: a 401 or 403, or a 404 on a settings endpoint of a repository that is otherwise readable;
   - `error`: anything else, including a rate-limit response: a 429, or a 401 or 403 that carries `retry-after` (a secondary rate limit) or `x-ratelimit-remaining: 0`.
+- **A read refused for rate limiting is named.** Its record entry is an `error` of kind `rate_limited`. Every row whose inputs include it carries the reason `rate_limited`, naming the refused reads as subjects, beside the reasons it gives today, whatever its status. A `pass` row cannot carry a reason, so it names them in a context line instead; a refused read never makes a row pass, and naming it changes no status. A refused read that no row lists (the default branch, or an app lookup) is named on every row that uses it: an app lookup on checks 3 to 7, anything else on every row. If the repository read itself is refused, every row is `unverifiable` with `rate_limited` only, and the run exits `2`, not `3`: the repository was not found unreadable. stderr gives one line with the count of refused reads and, from the latest refused response's `retry-after` or `x-ratelimit-reset` header, when GitHub said to retry. GitHub can refuse reads while `GET /rate_limit` reports requests remaining (found in a scan of public repositories), so a caller cannot protect itself by checking quota first. Darz does not retry or back off: run it again later.
 - **Every list is read to its last page.** Darz follows the `Link` header. If any page fails, the whole list counts as unread.
 - **Redirects are followed only within the API URL.** See below.
 
@@ -65,6 +66,7 @@ GitHub leaves `required_pull_request_reviews` or `required_status_checks` out of
 - **GitHub Actions is a platform identity.** `github-actions[bot]` (app 15368) is the identity every workflow's token acts as, and most repositories pin their required checks to it. Darz does not detect it from the collaborators list, CODEOWNERS or merge authors.
   - It is still detected as a ruleset's `Integration` bypass actor, because then any workflow can go around the rules, and check 4 fails.
   - Declared with `--agent-app` or in `.github/darz.json`, it is an agent like any other.
+- **Dependency-update bots are not detected from merge authors.** `dependabot[bot]`, `renovate[bot]` and `pre-commit-ci[bot]` are left out of merge-author detection, and check 6 does not count their merges unless they are declared; see check 6. They are still detected from the collaborators list, ruleset bypass actors and CODEOWNERS.
 
 Darz looks up each app slug with `GET /apps/{slug}` so that an app known by slug and an app known by ID count as one identity.
 - **Slug does not resolve:** if a declared app's slug does not resolve (a 404 because it is misspelt, or a read that failed) and the declaration gives no id, checks 3, 4 and 6 are `unverifiable` with reason `agent_app_unresolved`, and so is check 5 when a required check is pinned to an app. A check about an app that may not exist cannot pass.
@@ -87,6 +89,7 @@ Gate files are the paths in the default branch's tree that match any of these:
 - **CI and actions:** `.github/workflows/**`, `.github/actions/**`.
 - **The CODEOWNERS file in use**, and Darz's own config, `.github/darz.json`.
 - **Lessons:** `.github/darz/lessons/**`. A lesson is a check Darz runs (check 7), so changing one changes the gate.
+- **Claude Approvals:** `**/.claude/approvals.yml`, `**/.claude/approvals.yaml`, `**/.claude/classifiers/**` and the root `REVIEW.md`. Claude Approvals, part of Claude Ship, reads its policy files to decide when Claude may approve a pull request. A policy can ask for less on the answer of a classifier under `.claude/classifiers/`, or of Code Review, which takes its instructions from the root `REVIEW.md`. Approvals lists all of these as protected files. Claude's approving review can meet a branch rule that requires one approval, so whoever can change these files can change who approves. Darz adds no probe for them: in a repository with no policy file, none of them can make Claude approve.
 - **Test configuration:** `**/jest.config.*`, `**/vitest.config.*`, `**/vitest.workspace.*`, `**/playwright.config.*`, `**/karma.conf.*`, `**/.mocharc*`, `**/pytest.ini`, `**/tox.ini`, `**/noxfile.py`, `**/conftest.py`, `**/phpunit.xml*`.
 - **Coverage:** `**/.nycrc*`, `**/codecov.yml`, `**/.codecov.yml`, `**/.coveragerc`, `**/sonar-project.properties`.
 - **Files that hold test or coverage settings.** Darz reads every `**/package.json`, `**/vite.config.*`, `**/pyproject.toml` and `**/setup.cfg` in the tree, outside `node_modules` (`GET /repos/{owner}/{repo}/git/blobs/{sha}`), and counts one as a gate file only when it configures tests:
@@ -147,10 +150,10 @@ Probe names start with `darz-probe-`. If a file with a probe's path exists in th
 - **Reads:** the tree at the default branch's head (`GET /repos/{owner}/{repo}/git/trees/{sha}?recursive=1`, with that SHA recorded), the CODEOWNERS file in use, `codeowners/errors`, the workflow files (for the `checks: write` signal below), the rules, and classic protection.
 - **`pass`:** every gate file and every probe path has at least one owner, and the default branch requires code-owner review.
 - **`fail`:**
-  - `gate_files_unowned`, listing the files;
+  - `gate_files_unowned`, listing the files, when a CODEOWNERS file is in use and leaves them without an owner;
   - `new_gate_paths_unowned`, listing the [probe paths](#probe-paths-files-that-would-change-the-gate-if-added) with no owner;
   - `code_owner_review_not_required`;
-  - `no_codeowners_file`, given when the tree has no gate files and no CODEOWNERS file.
+  - `no_codeowners_file`, given whenever no CODEOWNERS file exists in any location GitHub reads, whatever else the row gives. It lists the gate files, which then have no owner, in place of `gate_files_unowned`; with no gate files it lists none, and the row still fails. When the gate-file inventory is unknown (the tree or the config could not be used), it is given beside the row's other reasons and the status stays what they make it. A CODEOWNERS file that could not be read is `codeowners_unreadable`, not "no file".
 - **`unverifiable`:**
   - `tree_unreadable`;
   - `tree_truncated`: GitHub truncated the tree, so the inventory is incomplete;
@@ -229,7 +232,7 @@ Probe names start with `darz-probe-`. If a file with a probe's path exists in th
   - `field_missing`;
   - `agent_app_unresolved`, `agent_app_id_mismatch`, `agent_app_ids_conflict` or `agent_app_slugs_share_id`;
   - `config_invalid` or `config_unreadable`.
-- **Context:** when the installations list cannot be read, a line says that installation permissions were not checked, and why. Deploy-key bypasses are listed.
+- **Context:** when the installations list cannot be read, a line says that installation permissions were not checked, and why. Deploy-key bypasses are listed. When the effective rules were read as empty and classic protection was read as absent, a line says that no ruleset or classic branch protection applies, so there are no rules to bypass, and that checks 2 and 5 report the missing rules. The row still passes: an agent cannot bypass a rule that does not exist. If either read failed, the line is not given.
 
 ### Organisation admin bypass
 
@@ -333,12 +336,16 @@ This check is context: it never passes or fails.
 - **Reads:**
   - closed pull requests into the default branch, newest update first (`GET /repos/{owner}/{repo}/pulls?state=closed&base={branch}&sort=updated&direction=desc&per_page=100`), page by page, and keeps the N most recently merged (`--merges`, default 50). The row's `read` lists every page read. See "Which merges are read" below;
   - for each pull request by an agent identity: its file list and its reviews, every page of each;
-  - for each candidate file (`package.json`, `vite.config.*`, `pyproject.toml`, `setup.cfg`) that an agent pull request changed, and that no gate pattern already covers: the file as it was at the merge. See "Candidate files at the merge" below.
+  - for each candidate file (`package.json`, `vite.config.*`, `pyproject.toml`, `setup.cfg`) that an agent pull request changed, and that no gate pattern already covers: the file as it was at the merge. See "Candidate files at the merge" below;
+  - for a `package.json` whose patch changes only a `"version"` line, and which held test settings at the merge: the file before the merge too. See "Version-only bumps" below.
 - **Details:**
-  - for each agent pull request: its number, link, author, merge time, the gate files it changed, the candidate files it changed whose contents at the merge are unknown (`candidatesUnknown`), and its approvers. An approver is a reviewer whose latest review that sets a state is `APPROVED`; `COMMENTED` and `PENDING` reviews do not set a state;
-  - counts of agent merges, and of agent merges that touched gate files.
+  - for each agent pull request: its number, link, author, merge time, the gate files it changed, the candidate files it changed whose contents at the merge are unknown (`candidatesUnknown`), the `package.json` files whose only change was the top-level version (`candidatesVersionOnly`, see "Version-only bumps" below), and its approvers. An approver is a reviewer whose latest review that sets a state is `APPROVED`; `COMMENTED` and `PENDING` reviews do not set a state;
+  - counts of agent merges, and of agent merges that touched gate files;
+  - `dependencyBotMergesNotCounted`: how many of the merged pull requests read were by a dependency-update bot that is not declared, and so were not counted.
 
   It gives counts and links only, with no judgement of intent. If fewer than N merged pull requests exist, the row says how many were read. Merges by `github-actions[bot]` are not counted unless it is an agent identity; a context line says how many were left out.
+
+  **Dependency-update bots.** `dependabot[bot]`, `renovate[bot]` and `pre-commit-ci[bot]` (`DEPENDENCY_BOT_LOGINS` in `src/identities.ts`) open pull requests that bump dependencies, and often workflow pins, on a schedule; they are not coding agents. Counted as agents, they were a large share of check 6's agent merges, and of those touching gate files, in a scan of public repositories. Darz does not detect them from merge authors, and their merges are not counted, unless the repository declares one, with `--agent-app` or in `.github/darz.json`: a declared identity always counts. A context line gives how many of their merged pull requests were not counted, and which of the bots opened them. Detection from the collaborators list, ruleset bypass actors and CODEOWNERS is unchanged, so check 4 still fails on a dependency bot that can bypass a rule; such a bot's merges are still not counted here unless it is declared.
 
   **Which merges are read.** The list is sorted by update time, not merge time, and GitHub has no sort by merge time. A pull request merged long ago and updated since (for example by a comment) comes early in the list. Merging sets `updated_at`, so a pull request's merge time is never later than its update time. Darz therefore reads until the oldest `updated_at` read is older than the Nth newest `merged_at` read: every pull request after that point merged earlier than the Nth, so none of them can be among the last N. It also stops at the end of the list.
 
@@ -351,7 +358,14 @@ This check is context: it never passes or fails.
 
   A candidate that an exact gate path or a gate pattern (yours included) already covers is a gate file without a read. The judgement is the same as for check 1 (see Gate files).
 
-  **Bound on reads.** Darz makes at most 100 of these reads in one run (`MAX_MERGE_CANDIDATE_READS`), counting each file read and each merge commit read. It takes the agent pull requests newest merge first. The first pull request whose reads would pass the cap, and every older one, is not read: the row is `unverifiable` with `gate_candidates_at_merge_over_cap`, naming them. Most agent pull requests change no candidate file and cost nothing.
+  **Version-only bumps.** A release pull request that bumps `version` in a `package.json` with a `test` script does not change the tests. Such a change is not a gate change. It is listed in `candidatesVersionOnly`, and a context line says how many there were and that their test settings are unchanged. Darz decides this in two steps:
+  - **The patch.** The pull request's file list gives each file's `patch`. Only a modified `package.json` whose patch removes one line and adds one line, both of the form `"version": "..."`, goes further. Any other change, or a file with no `patch` (GitHub leaves it out for a large change), is judged as above, with no extra read.
+  - **Both versions of the file.** If the file held test settings at the merge, Darz reads it at the merge commit's first parent (`GET /repos/{owner}/{repo}/git/commits/{merge_commit_sha}`, once per pull request, then `GET /repos/{owner}/{repo}/contents/{path}?ref={parent}`). The change is version-only when both versions parse as JSON objects, the top-level `version` differs, and everything else is equal. The patch alone cannot show that the changed line is the top-level one: a `version` key inside a `jest` block would pass the first step and fail this one.
+  - **When a read fails.** If either read fails, the file is counted as a gate change, as it would be without these reads. Darz never leaves out a change it could not judge, and this exemption only ever narrows the count.
+
+  A `package.json` that a gate pattern covers (`--gate` or the config's `gates`) is a gate file whatever changed, and is not read.
+
+  **Bound on reads.** Darz makes at most 100 of these reads in one run (`MAX_MERGE_CANDIDATE_READS`), counting each file read and each merge commit read. A version-only bump counts two file reads, at the merge and before it, whether or not the second is needed. It takes the agent pull requests newest merge first. The first pull request whose reads would pass the cap, and every older one, is not read: the row is `unverifiable` with `gate_candidates_at_merge_over_cap`, naming them. Most agent pull requests change no candidate file and cost nothing.
 
   If a read fails, the file is missing where it should be, the file cannot be parsed, or the merge has no `merge_commit_sha`, the row is `unverifiable` with `gate_candidate_at_merge_unreadable`, naming the pull request, the file and why. In both cases the file is listed in that pull request's `candidatesUnknown`, and its `gateFilesChanged` is a lower bound. Every read is listed in the row's `read`.
 
@@ -440,7 +454,8 @@ A reviewer approving a lesson is approving its pattern. Patterns come only from 
 
 | Reason | Status | Checks | Meaning |
 |---|---|---|---|
-| `repository_unreadable` | unverifiable | all | The repository itself could not be read (exit code 3). |
+| `repository_unreadable` | unverifiable | all | The repository itself could not be read, for a reason other than rate limiting (exit code 3). |
+| `rate_limited` | any | all | GitHub refused these reads for rate limiting; the subjects name them. Given beside the row's other reasons, whatever its status; a `pass` row names them in its context instead. Alone on every row when the repository read was refused (exit code 2). Run again later. |
 | `no_agent_identities` | unverifiable | 3, 4, 5, 6 | No agent identity was declared or detected (check 5: only when a required check is pinned to an app). |
 | `config_invalid` | unverifiable | 1, 3, 4, 5, 6 | `.github/darz.json` exists but is not valid. |
 | `config_unreadable` | unverifiable | 1, 3, 4, 5, 6 | `.github/darz.json` could not be read. |
@@ -452,9 +467,9 @@ A reviewer approving a lesson is approving its pattern. Patterns come only from 
 | `codeowners_unreadable` | unverifiable | 1, 3 | A CODEOWNERS file could not be read. |
 | `codeowners_errors_unreadable` | unverifiable | 1, 3 | `codeowners/errors` could not be read. |
 | `codeowners_error_ambiguous` | unverifiable | 1, 3 | A reported CODEOWNERS line whose error is of a shape not verified (an unknown kind, or no `column` at an owner) is the last match, and either its unflagged owners or an earlier line could own the path. |
-| `gate_files_unowned` | fail | 1 | Gate files with no code owner. |
+| `gate_files_unowned` | fail | 1 | Gate files with no code owner under the CODEOWNERS file in use. |
 | `new_gate_paths_unowned` | fail | 1 | Probe paths with no code owner: a CODEOWNERS location GitHub reads before the file in use, or a new file in a gate directory. |
-| `no_codeowners_file` | fail | 1 | No CODEOWNERS file and no gate files. |
+| `no_codeowners_file` | fail | 1 | No CODEOWNERS file exists in any location GitHub reads, listing the gate files, which have no owner. Given whenever there is no file; beside unverifiable reasons when the gate-file inventory is unknown, without changing the status. |
 | `code_owner_review_not_required` | fail | 1 | Code-owner review is not required. |
 | `no_pull_request_rule` | fail | 2 | No source requires a pull request. |
 | `approving_review_not_required` | fail | 2 | No approving review is required. |

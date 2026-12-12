@@ -11,21 +11,29 @@ An agent has no gate if it can do any of these:
 
 Darz reads a repository's settings and files and reports `pass`, `fail` or `unverifiable` for each check, with the setting or file it read. It fails closed when it cannot decide, uses no AI model, and writes a record anyone can re-run.
 
-**Status: v0.6.2, early. GitHub only. Use the GitHub Action pinned to a release's full commit SHA, install the CLI from npm, or install from source.**
+Darz is three checks under one command, `darz`:
+
+- **The gate check, `darz gate`**, is what this package does today: it checks whether the repository's gate holds against coding agents, as described below.
+- **The claim check, `darz claim`**, is planned: it will compare a coding agent's completion report with the repository's record.
+- **The attestation, `darz attest`**, is planned: it will record what the checks found for a release.
+
+In this version, `darz claim` and `darz attest` print what they will do and exit `64`. They read nothing and write nothing.
+
+**Status: v0.6.3, early. GitHub only. Use the GitHub Action pinned to a release's full commit SHA, install the CLI from npm, or install from source.**
 
 ## Install from npm
 
 The package is `@barglabs/darz`; the command it installs is `darz`. You need Node 22 or later.
 
 ```sh
-npm install --global @barglabs/darz@0.6.2
+npm install --global @barglabs/darz@0.6.3
 darz --help
 ```
 
 Or run a pinned version without installing it:
 
 ```sh
-npx @barglabs/darz@0.6.2 --help
+npx @barglabs/darz@0.6.3 --help
 ```
 
 Each version is published from this repository's release workflow with npm provenance, which links the package to the commit and workflow run that built it. To verify it, run `npm audit signatures` in a project that installs `@barglabs/darz`.
@@ -47,10 +55,21 @@ Darz has no runtime dependencies.
 ## Usage
 
 ```sh
-GITHUB_TOKEN=... node dist/bin.js <owner>/<repo> --agent <login> --agent-app <slug>
+darz gate <owner>/<repo> --agent <login> --agent-app <slug>
 ```
 
-Installed from npm, run `darz` in place of `node dist/bin.js`.
+From source, run `node dist/bin.js` in place of `darz`. The form without `gate`, `darz <owner>/<repo> [options]`, still works and runs the same check. `darz gate --help` lists the options.
+
+### Token
+
+A full run makes 50 to 150 GitHub reads, and GitHub allows an unauthenticated caller 60 an hour, so Darz looks for a token you already have. The first of these that gives one wins:
+
+1. `--token-env <name>`, when given: that variable only. Darz looks nowhere else, because you named the source.
+2. `GITHUB_TOKEN`, when set and not empty.
+3. The GitHub CLI's sign-in: `gh auth token --hostname <host>`, where the host is `github.com` for the default API URL, `<tenant>.ghe.com` for GHE.com's `https://api.<tenant>.ghe.com`, and otherwise the host of `--api-url`. Darz runs it directly, with no shell, and waits at most five seconds. If `gh` is missing, fails or gives nothing, Darz goes on to the next step without a message.
+4. None: Darz reads without authentication, and says how to fix it: set `GITHUB_TOKEN`, or sign in with `gh auth login`.
+
+Darz prints where the token came from, for example `darz: token: gh auth token (github.com)`, and never the token itself. A token from `gh` usually carries write scopes. Darz never uses them: it only reads. The GitHub Action never asks `gh`; it reads with its `token` input.
 
 | Option | Meaning |
 |---|---|
@@ -60,7 +79,7 @@ Installed from npm, run `darz` in place of `node dist/bin.js`.
 | `--merges <n>` | How many merged pull requests check 6 reads. Default 50. |
 | `--out <dir>` | Where the outputs go. Default `./darz-out`. |
 | `--api-url <url>` | The API base URL. Default `https://api.github.com`. No other host is called. |
-| `--token-env <name>` | The environment variable that holds the token. Default `GITHUB_TOKEN`. |
+| `--token-env <name>` | The environment variable that holds the token. Without it, Darz tries `GITHUB_TOKEN`, then the `gh` CLI's sign-in. See [Token](#token). |
 | `--ref <sha>` | The commit check 7 runs lessons over, as a full commit SHA. Default: the default branch's head. Lessons are always read from the head, and every other check reads the head. |
 | `--graphql-ruleset-roles` | Also read ruleset bypass role names with GitHub's GraphQL API (read-only queries sent as POST), so check 4 can decide role-based bypasses. Off by default. `=true` and `=false` are also accepted. |
 
@@ -70,7 +89,7 @@ Agents can also be declared in the repository, at `.github/darz.json` on the def
 { "agents": ["coder-agent"], "agentApps": [{ "slug": "my-agent-app", "id": 123456 }], "gates": ["Makefile"] }
 ```
 
-Darz also detects agent identities itself: any account whose type is `Bot`, or whose login ends in `[bot]`, found in the collaborators list, the ruleset bypass actors, CODEOWNERS, or the authors of recent merges. `github-actions[bot]`, the identity every workflow's token acts as, is a platform identity: it is detected only as a ruleset bypass actor, or when declared.
+Darz also detects agent identities itself: any account whose type is `Bot`, or whose login ends in `[bot]`, found in the collaborators list, the ruleset bypass actors, CODEOWNERS, or the authors of recent merges. `github-actions[bot]`, the identity every workflow's token acts as, is a platform identity: it is detected only as a ruleset bypass actor, or when declared. Dependency-update bots (`dependabot[bot]`, `renovate[bot]`, `pre-commit-ci[bot]`) are not detected from merge authors, and check 6 does not count their merges unless they are declared.
 
 Darz is read-only:
 
@@ -140,7 +159,7 @@ On a branch protected only by rulesets, one more thing applies. GitHub answers 4
 
 | # | Check | Passes when |
 |---|---|---|
-| 1 | `gate_files_owned` | Every gate file has a code owner, and code-owner review is required. Gate files are CI workflows and actions, the CODEOWNERS file in use, test and coverage configuration, `.github/darz.json`, and lesson files in `.github/darz/lessons/`. `package.json`, `vite.config.*`, `pyproject.toml` and `setup.cfg` count only when they hold test or coverage settings. A new workflow, a new action, and a CODEOWNERS file in a location GitHub reads first must have an owner too. |
+| 1 | `gate_files_owned` | Every gate file has a code owner, and code-owner review is required. Gate files are CI workflows and actions, the CODEOWNERS file in use, test and coverage configuration, `.github/darz.json`, lesson files in `.github/darz/lessons/`, and Claude Approvals' policy, classifier and `REVIEW.md` files. `package.json`, `vite.config.*`, `pyproject.toml` and `setup.cfg` count only when they hold test or coverage settings. A new workflow, a new action, and a CODEOWNERS file in a location GitHub reads first must have an owner too. |
 | 2 | `human_review_required` | At least one approving review is required, stale approvals are dismissed on push, and the most recent push must be approved by someone other than its pusher. |
 | 3 | `writer_not_approver` | The last-push rule holds, and no agent identity is a code owner of a gate file. |
 | 4 | `agents_cannot_bypass` | No agent identity can bypass a ruleset, holds admin permission, or is allowed to bypass classic pull request requirements. |
@@ -307,10 +326,10 @@ The gate check signs nothing and holds no key. To sign the Statement, wrap `darz
 |---|---|
 | `0` | Every check passed. |
 | `1` | At least one check failed. |
-| `2` | No check failed, but at least one is unverifiable. |
-| `3` | The repository itself could not be read. |
+| `2` | No check failed, but at least one is unverifiable. Also when GitHub refused the repository read itself for rate limiting: every check is then unverifiable with reason `rate_limited`. |
+| `3` | The repository itself could not be read, for a reason other than rate limiting. |
 
-An unverifiable row never exits `0`. A usage error exits `64`, and an internal error exits `70`.
+An unverifiable row never exits `0`. A usage error exits `64`, as do the planned `darz claim` and `darz attest`, and an internal error exits `70`.
 
 ## Why "Darz"
 

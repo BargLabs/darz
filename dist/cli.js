@@ -11,10 +11,39 @@ import { buildRecord, serializeRecord } from "./record.js";
 import { STATEMENT_FILE, buildStatement, serializeStatement } from "./intoto.js";
 import { buildSarif } from "./sarif.js";
 import { TOOL_NAME, TOOL_VERSION } from "./version.js";
-export const USAGE = `Usage: darz <owner>/<repo> [options]
+export const HELP = `Usage: darz <command> [options]
+
+Darz is three checks under one command.
+
+Commands:
+  gate     the gate check: whether a repository's gate holds against AI coding
+           agents, read from its settings and files (GET requests only)
+  claim    planned: the claim check, which will compare a coding agent's
+           completion report with the repository's record
+  attest   planned: the release attestation, which will record what the
+           checks found for a release
+
+darz <owner>/<repo>, with no command, runs the gate check, as before.
+
+  --version              print the version
+  --help                 print this help
+
+Run darz gate --help for the gate check's options.
+`;
+const PLANNED = {
+    claim: "darz claim: the claim check, which will compare a coding agent's completion report with the repository's record, is not in this version; the README has more.\n",
+    attest: "darz attest: the release attestation, which will record what the checks found for a release, is not in this version; the README has more.\n",
+};
+export const GATE_USAGE = `Usage: darz gate <owner>/<repo> [options]
+
+darz <owner>/<repo> [options], with no command, still works and runs the same check.
 
 Reads a GitHub repository's settings and files (GET requests only) and reports,
 per check, pass, fail or unverifiable.
+
+Token: --token-env <name> if given (that variable only); else GITHUB_TOKEN;
+else the gh CLI's sign-in (gh auth token); else none, which GitHub limits to
+60 reads an hour.
 
 Options:
   --agent <login>        an agent's user login (repeatable)
@@ -23,7 +52,8 @@ Options:
   --merges <n>           merged pull requests to read for check 6 (default ${DEFAULT_MERGES})
   --out <dir>            output directory (default ./darz-out)
   --api-url <url>        API base URL (default ${DEFAULT_API_URL})
-  --token-env <name>     environment variable holding the token (default GITHUB_TOKEN)
+  --token-env <name>     the only environment variable to read the token from
+                         (default: GITHUB_TOKEN, then gh auth token)
   --ref <sha>            the commit check 7 runs lessons over (default: the default
                          branch's head); lessons are always read from the head
   --graphql-ruleset-roles[=true|false]
@@ -33,7 +63,8 @@ Options:
   --help                 print this help
 
 Exit codes: 0 every check passed; 1 a check failed; 2 none failed but one is
-unverifiable; 3 the repository could not be read; 64 usage error.
+unverifiable, or GitHub refused the repository read for rate limiting; 3 the
+repository could not be read; 64 usage error.
 `;
 class UsageError extends Error {
 }
@@ -48,6 +79,7 @@ function parseArgs(argv) {
         out: "darz-out",
         apiUrl: DEFAULT_API_URL,
         tokenEnv: "GITHUB_TOKEN",
+        tokenEnvGiven: false,
         graphqlRulesetRoles: false,
         ref: null,
     };
@@ -120,6 +152,7 @@ function parseArgs(argv) {
                 if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(value))
                     throw new UsageError("--token-env must name an environment variable");
                 p.tokenEnv = value;
+                p.tokenEnvGiven = true;
                 break;
         }
     }
@@ -146,7 +179,74 @@ function checkApiUrl(value) {
         throw new UsageError("--api-url must not have a query or fragment");
     return `${u.origin}${u.pathname}`.replace(/\/+$/, "");
 }
+/**
+ * The host the gh CLI keeps a sign-in for, given the API URL: github.com for
+ * api.github.com, <tenant>.ghe.com for GHE.com's api.<tenant>.ghe.com, and
+ * otherwise the API URL's own host (GitHub Enterprise Server).
+ */
+export function ghHost(apiUrl) {
+    const host = new URL(apiUrl).host.toLowerCase();
+    if (host === "api.github.com")
+        return "github.com";
+    const tenant = /^api\.([a-z0-9-]+\.ghe\.com)$/.exec(host);
+    return tenant ? tenant[1] : host;
+}
+const nonEmpty = (v) => (v !== undefined && v.length > 0 ? v : undefined);
+/**
+ * First match wins: the variable --token-env names (and nothing else when it
+ * is given), then GITHUB_TOKEN, then the gh CLI's sign-in for the API host.
+ */
+async function resolveToken(a, io) {
+    if (a.tokenEnvGiven) {
+        const t = nonEmpty(io.env[a.tokenEnv]);
+        return t ? { token: t, source: a.tokenEnv } : undefined;
+    }
+    const t = nonEmpty(io.env.GITHUB_TOKEN);
+    if (t)
+        return { token: t, source: "GITHUB_TOKEN" };
+    if (!io.ghToken)
+        return undefined;
+    const host = ghHost(a.apiUrl);
+    let g;
+    try {
+        g = (await io.ghToken(host))?.trim();
+    }
+    catch {
+        g = undefined;
+    }
+    return g && !/\s/.test(g) ? { token: g, source: `gh auth token (${host})` } : undefined;
+}
+const UNAUTHENTICATED = "unauthenticated reads are limited to 60 an hour, fewer than one full run needs, so most settings will be unverifiable";
 class TokenLeak extends Error {
+}
+/**
+ * When to retry, from the latest refused response's own headers, as sent; a
+ * numeric x-ratelimit-reset (epoch seconds) is also given as a UTC time.
+ */
+function retryWhen(a) {
+    const r = a.rateLimitRetry;
+    const parts = [];
+    if (r?.retryAfter !== undefined)
+        parts.push(`retry-after: ${r.retryAfter}`);
+    if (r?.rateLimitReset !== undefined) {
+        const n = Number(r.rateLimitReset);
+        const when = /^[0-9]+$/.test(r.rateLimitReset) && Number.isSafeInteger(n) ? `, ${new Date(n * 1000).toISOString()}` : "";
+        parts.push(`x-ratelimit-reset: ${r.rateLimitReset}${when}`);
+    }
+    return parts.length > 0 ? `GitHub said when to retry (${parts.join("; ")})` : "GitHub sent no retry-after or x-ratelimit-reset header";
+}
+/** One stderr line when any read was refused for rate limiting; the record format does not change. */
+function rateLimitLines(a) {
+    const n = a.rateLimitedReads ?? 0;
+    if (n === 0)
+        return [];
+    const which = a.repositoryRateLimited
+        ? "the repository read itself was refused, so every check is unverifiable (exit 2), not an unreadable repository"
+        : "the checks that needed them carry the reason rate_limited";
+    return [
+        `darz: GitHub refused ${n === 1 ? "1 read" : `${n} reads`} for rate limiting; ${which}. ${retryWhen(a)}. ` +
+            "Run again later: checking GET /rate_limit first does not prove the API will answer.\n",
+    ];
 }
 export async function main(argv, io) {
     let token;
@@ -157,19 +257,31 @@ export async function main(argv, io) {
     };
     const out = (s) => io.stdout(guard(s));
     const err = (s) => io.stderr(guard(s));
+    // A command, if any, is the first argument. With none, the arguments are the
+    // gate check's, so `darz <owner>/<repo>` runs exactly what `darz gate` runs.
+    const command = argv[0];
+    if (command === "claim" || command === "attest") {
+        io.stderr(PLANNED[command]);
+        return EXIT.usage;
+    }
+    const gate = command === "gate";
+    if (!gate && argv.length === 0) {
+        io.stderr(`darz: give a command, or an <owner>/<repo> for the gate check\n\n${HELP}`);
+        return EXIT.usage;
+    }
     let args;
     try {
-        args = parseArgs(argv);
+        args = parseArgs(gate ? argv.slice(1) : argv);
     }
     catch (e) {
         if (e instanceof UsageError) {
-            io.stderr(`darz: ${e.message}\n\n${USAGE}`);
+            io.stderr(`darz: ${e.message}\n\n${GATE_USAGE}`);
             return EXIT.usage;
         }
         throw e;
     }
     if (args === "help") {
-        io.stdout(USAGE);
+        io.stdout(gate ? GATE_USAGE : HELP);
         return 0;
     }
     if (args === "version") {
@@ -177,11 +289,17 @@ export async function main(argv, io) {
         return 0;
     }
     const a = args;
-    const raw = io.env[a.tokenEnv];
-    token = raw && raw.length > 0 ? raw : undefined;
+    const resolved = await resolveToken(a, io);
+    token = resolved?.token;
     try {
-        if (!token)
-            err(`darz: no token in ${a.tokenEnv}; reading without authentication, so most settings will be unverifiable\n`);
+        if (resolved)
+            err(`darz: token: ${resolved.source}\n`);
+        else if (a.tokenEnvGiven)
+            err(`darz: no token in ${a.tokenEnv}; reading without authentication: ${UNAUTHENTICATED}\n`);
+        else {
+            err(`darz: no token: GITHUB_TOKEN is not set and the gh CLI gave none; reading without authentication: ${UNAUTHENTICATED}. ` +
+                "Set GITHUB_TOKEN, or sign in with gh auth login.\n");
+        }
         const assessment = await assess({
             repo: a.repo,
             fetch: io.fetch,
@@ -195,6 +313,8 @@ export async function main(argv, io) {
             ...(a.ref !== null ? { ref: a.ref } : {}),
             ...(io.now ? { now: io.now } : {}),
         });
+        for (const line of rateLimitLines(assessment))
+            err(line);
         const record = buildRecord(assessment, {
             agents: a.agents,
             agentApps: a.agentApps,

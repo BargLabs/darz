@@ -3,6 +3,7 @@
 // Copyright 2026 Barg Labs
 
 import { main } from "./cli.js";
+import { ghAuthToken } from "./gh-token.js";
 import { platformFetch } from "./github/platform-fetch.js";
 
 main(process.argv.slice(2), {
@@ -10,6 +11,7 @@ main(process.argv.slice(2), {
   fetch: platformFetch,
   stdout: (s) => process.stdout.write(s),
   stderr: (s) => process.stderr.write(s),
+  ghToken: (host) => ghAuthToken(host),
 }).then(
   (code) => {
     process.exitCode = code;

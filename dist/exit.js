@@ -8,10 +8,14 @@ export const EXIT = {
     usage: 64,
     internal: 70,
 };
-/** An unverifiable row never exits 0. */
-export function exitCodeFor(repositoryReadable, checks) {
+/**
+ * An unverifiable row never exits 0. A repository read that GitHub refused for
+ * rate limiting is not an unreadable repository: every row is unverifiable,
+ * so the run exits 2.
+ */
+export function exitCodeFor(repositoryReadable, checks, repositoryRateLimited = false) {
     if (!repositoryReadable)
-        return 3;
+        return repositoryRateLimited ? 2 : 3;
     if (checks.some((c) => c.status === "fail"))
         return 1;
     if (checks.some((c) => c.status === "unverifiable"))

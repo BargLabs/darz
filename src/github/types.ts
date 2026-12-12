@@ -130,6 +130,8 @@ export interface PullFileData {
   status?: string;
   /** The file's blob; for a removed file, the blob the pull request removed. */
   sha?: string;
+  /** The unified diff, which GitHub leaves out for a binary or very large change. */
+  patch?: string;
 }
 
 export interface ReviewData {
