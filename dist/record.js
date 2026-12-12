@@ -29,7 +29,7 @@ export function buildRecord(a, options) {
         agentIdentities: a.identities,
         checks: a.checks,
         summary: { pass: count("pass"), fail: count("fail"), unverifiable: count("unverifiable"), context: count("context") },
-        exitCode: exitCodeFor(a.repositoryReadable, a.checks),
+        exitCode: exitCodeFor(a.repositoryReadable, a.checks, a.repositoryRateLimited === true),
     };
 }
 /** The record's exact bytes (RFC 8785 canonical JSON, UTF-8) and their SHA-256. */

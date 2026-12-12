@@ -45,6 +45,7 @@ export class GitHubClient {
     #concurrency;
     #inFlight = 0;
     #waiting = [];
+    #retry = null;
     constructor(opts) {
         this.apiUrl = (opts.apiUrl ?? DEFAULT_API_URL).replace(/\/+$/, "");
         this.#fetch = opts.fetch;
@@ -71,6 +72,10 @@ export class GitHubClient {
     /** Every endpoint read so far, without response bodies. */
     log() {
         return this.#log.map((e) => ({ ...e }));
+    }
+    /** The retry headers of the latest read refused for rate limiting, or null when none was. */
+    rateLimitRetry() {
+        return this.#retry === null ? null : { ...this.#retry };
     }
     /** The one entry point to the network. Throws on any method other than GET. */
     async request(method, path, kind = "content") {
@@ -282,8 +287,19 @@ export class GitHubClient {
             return { result: { endpoint, state: "error", status, errorKind: "http_status" }, next: null, location: res.headers.get("location") };
         }
         const denied = deniedState(res);
-        if (denied)
+        if (denied) {
+            if (denied.state === "error") {
+                const retry = {};
+                const after = res.headers.get("retry-after");
+                const reset = res.headers.get("x-ratelimit-reset");
+                if (after !== null)
+                    retry.retryAfter = after;
+                if (reset !== null)
+                    retry.rateLimitReset = reset;
+                this.#retry = retry;
+            }
             return { result: { endpoint, status, ...denied }, next: null };
+        }
         if (status === 404) {
             if (kind === "settings")
                 return { result: { endpoint, state: "not_permitted", status }, next: null };

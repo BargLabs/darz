@@ -3,7 +3,7 @@
 import { ownerKind, ownersOf, parseCodeowners } from "../codeowners.js";
 import { MAX_CANDIDATE_READS, gateFilesIn, isCandidatePath, isGatePathForChange, probePaths, } from "../gates.js";
 import { codeownersErrorsInUse, errorLines, ownerType, } from "../github/snapshot.js";
-import { GITHUB_ACTIONS_APP_ID, appLabel, identityName, isGitHubActionsLogin, matchLogin, } from "../identities.js";
+import { DEPENDENCY_BOT_LOGINS, GITHUB_ACTIONS_APP_ID, agentMergeAuthor, appLabel, identityName, isDependencyBotLogin, isGitHubActionsLogin, matchLogin, } from "../identities.js";
 import { pullRequestRequired, reviewSetting, statusChecks } from "../protection.js";
 import { MAX_WORKFLOW_READS } from "../workflows.js";
 import { checkLessonsHold } from "./lessons.js";
@@ -58,6 +58,7 @@ function ownership(input) {
         owners: null,
         probes: new Map(),
         codeownersPath: null,
+        noCodeownersFile: snap.codeowners.state === "none",
         ignored: [],
         candidatesWithoutTestSettings: [],
         unknowns,
@@ -178,10 +179,12 @@ export function checkGateFilesOwned(input, own) {
                 if (ownerKind(w) !== "user")
                     unresolved.add(w);
         }
-        if (unowned.length > 0)
+        // With no CODEOWNERS file every gate file is unowned, and the reason says
+        // why, naming them; with none, it still fails, as before.
+        if (own.noCodeownersFile)
+            fails.add("no_codeowners_file", ...unowned);
+        else if (unowned.length > 0)
             fails.add("gate_files_unowned", ...unowned);
-        else if (own.gateFiles.length === 0 && own.owners === null)
-            fails.add("no_codeowners_file");
         if (ambiguous.length > 0)
             unknowns.add("codeowners_error_ambiguous", ...ambiguous);
         teamOwners = [...unresolved];
@@ -217,6 +220,15 @@ export function checkGateFilesOwned(input, own) {
     const forge = checksWriteWorkflows(snap);
     read.push(...forge.read);
     context.push(...forge.lines);
+    // No CODEOWNERS file, and the gate-file inventory unknown (the tree or the
+    // config could not be used): the reason is still given, among the reasons the
+    // row shows, so the status stays what it was.
+    if (own.noCodeownersFile && own.gateFiles === null) {
+        if (fails.size > 0)
+            fails.add("no_codeowners_file");
+        else if (unknowns.size > 0)
+            unknowns.add("no_codeowners_file");
+    }
     const d = decide(fails, unknowns, ORDER_1);
     const details = {
         codeownersFile: own.codeownersPath,
@@ -696,6 +708,12 @@ export function checkAgentsCannotBypass(input) {
             }
         }
     }
+    // A pass with nothing to bypass reads oddly beside the fails of checks 2 and
+    // 5, so say so. Only when both were read as empty: an unreadable answer
+    // proves nothing.
+    if (snap.rules?.state === "read" && (snap.rules.data ?? []).length === 0 && c?.state === "absent") {
+        context.unshift("No ruleset or classic branch protection applies to the default branch, so there are no rules to bypass. Checks 2 and 5 report the missing rules.");
+    }
     installationPermissions(input, fails, unknowns, read, context);
     const d = decide(fails, unknowns, ORDER_4);
     return makeRow("agents_cannot_bypass", d.status, d.reasons, read, context);
@@ -1075,12 +1093,13 @@ export function checkAgentMerges(input) {
     const prs = [];
     for (const p of m.merged) {
         const login = p.user?.login;
-        if (typeof login !== "string" || !matchLogin(identities, login))
+        if (typeof login !== "string" || !agentMergeAuthor(identities, login))
             continue;
         const n = p.number;
         const detail = input.pullDetails.get(n);
         let gateFilesChanged = null;
         let candidatesUnknown = null;
+        let candidatesVersionOnly = null;
         let approvers = null;
         let fileListTruncated = false;
         if (detail) {
@@ -1088,6 +1107,7 @@ export function checkAgentMerges(input) {
             if (detail.files.state === "read") {
                 const changed = new Set();
                 const unknown = new Set();
+                const versionOnly = new Set();
                 const list = detail.files.data ?? [];
                 if (list.length >= PULL_REQUEST_FILES_CAP) {
                     fileListTruncated = true;
@@ -1112,6 +1132,8 @@ export function checkAgentMerges(input) {
                             const c = mc?.state === "read" ? mc.results.find((x) => x.path === path) : undefined;
                             if (c?.state === "gate")
                                 changed.add(path);
+                            else if (c?.state === "version_only")
+                                versionOnly.add(path);
                             else if (c?.state !== "not_gate") {
                                 unknown.add(path);
                                 unknowns.add("gate_candidate_at_merge_unreadable", `#${n}: ${path} (${c?.why ?? "not read"})`);
@@ -1121,6 +1143,7 @@ export function checkAgentMerges(input) {
                 }
                 gateFilesChanged = [...changed].sort();
                 candidatesUnknown = [...unknown].sort();
+                candidatesVersionOnly = [...versionOnly].sort();
             }
             else
                 unknowns.add("pull_request_files_unreadable", `#${n}`);
@@ -1139,12 +1162,18 @@ export function checkAgentMerges(input) {
             mergedAt: p.merged_at ?? null,
             gateFilesChanged,
             candidatesUnknown,
+            candidatesVersionOnly,
             fileListTruncated,
             approvers,
         });
     }
     if (m.merged.length < m.requested) {
         context.push(`${m.merged.length} merged pull requests were read; ${m.requested} were requested.`);
+    }
+    const versionOnlyCount = prs.reduce((n, p) => n + (Array.isArray(p.candidatesVersionOnly) ? p.candidatesVersionOnly.length : 0), 0);
+    if (versionOnlyCount > 0) {
+        const one = versionOnlyCount === 1;
+        context.push(`${versionOnlyCount} agent change${one ? "" : "s"} to a package.json changed only the top-level version, so ${one ? "it is not counted as a gate change" : "they are not counted as gate changes"}; test settings unchanged. See candidatesVersionOnly in each pull request.`);
     }
     const actionsMerges = m.merged.filter((p) => {
         const login = p.user?.login;
@@ -1154,12 +1183,23 @@ export function checkAgentMerges(input) {
         const one = actionsMerges === 1;
         context.push(`${actionsMerges} merged pull request${one ? "" : "s"} by github-actions[bot] ${one ? "is" : "are"} not counted: it is GitHub Actions' identity for workflows, not an agent.`);
     }
+    // Dependency-update bots that are not declared: see DEPENDENCY_BOT_LOGINS.
+    const dependencyBotMerges = m.merged.filter((p) => {
+        const login = p.user?.login;
+        return typeof login === "string" && isDependencyBotLogin(login) && !agentMergeAuthor(identities, login);
+    });
+    if (dependencyBotMerges.length > 0) {
+        const n = dependencyBotMerges.length;
+        const bots = [...new Set(dependencyBotMerges.map((p) => String(p.user?.login).toLowerCase()))].sort((a, b) => DEPENDENCY_BOT_LOGINS.indexOf(a) - DEPENDENCY_BOT_LOGINS.indexOf(b));
+        context.push(`${n} merged pull request${n === 1 ? "" : "s"} by dependency-update bots (${bots.join(", ")}) ${n === 1 ? "is" : "are"} not counted: they update dependencies, they are not coding agents. Declare one with --agent-app or in .github/darz.json to count it.`);
+    }
     const details = {
         requested: m.requested,
         mergedRead: m.merged.length,
         agentMerges: prs.length,
         agentMergesTouchingGates: prs.filter((p) => Array.isArray(p.gateFilesChanged) && p.gateFilesChanged.length > 0).length,
         pullRequests: prs,
+        dependencyBotMergesNotCounted: dependencyBotMerges.length,
     };
     const status = unknowns.size > 0 ? "unverifiable" : "context";
     const reasons = unknowns.list([
@@ -1192,19 +1232,62 @@ export function latestApprovers(reviews) {
     }
     return [...latest.entries()].filter(([, s]) => s === "APPROVED").map(([l]) => l).sort();
 }
+/**
+ * Every row when the repository read failed. Refused for rate limiting, the
+ * repository is not unreadable: the reason says so, and the run exits 2.
+ */
 export function repositoryUnreadableRows(snap) {
-    return CHECK_IDS.map((id) => makeRow(id, "unverifiable", [reason("repository_unreadable")], [snap.repoEndpoint]));
+    const rateLimited = snap.repo.state === "error" && snap.repo.errorKind === "rate_limited";
+    const why = rateLimited ? reason("rate_limited", [snap.repoEndpoint]) : reason("repository_unreadable");
+    return CHECK_IDS.map((id) => makeRow(id, "unverifiable", [why], [snap.repoEndpoint]));
+}
+/** The rows whose inputs include the agent identities, and so each `GET /apps/{slug}` read. */
+const IDENTITY_ROWS = [
+    "writer_not_approver",
+    "agents_cannot_bypass",
+    "required_checks_fail_closed",
+    "agent_merges_touching_gates",
+    "lessons_hold",
+];
+const RATE_LIMITED_CONTEXT = "GitHub refused these reads for rate limiting; the row passes without them";
+/**
+ * Name each read refused for rate limiting on every row whose inputs include
+ * it, whatever the row's status, beside the reasons the row gives. A refused
+ * read no row lists fed what every row shares (the branch, an app lookup), so
+ * it is named on every row that uses it: an app lookup on the rows that use
+ * agent identities, anything else on every row. A pass row cannot carry a
+ * reason (the record format says so), so it names them in its context; no
+ * status changes.
+ */
+function nameRateLimited(rows, refused) {
+    if (refused.size === 0)
+        return rows;
+    const listed = new Set(rows.flatMap((r) => r.read));
+    const unlisted = [...refused].filter((e) => !listed.has(e)).sort();
+    return rows.map((row) => {
+        const shared = unlisted.filter((e) => !e.startsWith("GET /apps/") || IDENTITY_ROWS.includes(row.id));
+        const read = [...new Set([...row.read, ...shared])];
+        const hit = read.filter((e) => refused.has(e));
+        if (hit.length === 0)
+            return row;
+        const out = { ...row, read };
+        if (row.status === "pass")
+            out.context = [...row.context, `${RATE_LIMITED_CONTEXT}: ${hit.join(", ")}.`];
+        else
+            out.reasons = [...row.reasons, reason("rate_limited", hit)];
+        return out;
+    });
 }
 export function evaluate(input) {
     if (!input.snap.repositoryReadable)
         return repositoryUnreadableRows(input.snap);
     const own = ownership(input);
     const review = [checkGateFilesOwned(input, own), checkHumanReviewRequired(input), checkWriterNotApprover(input, own)];
-    return [
+    return nameRateLimited([
         ...review,
         checkAgentsCannotBypass(input),
         checkRequiredChecks(input, review),
         checkAgentMerges(input),
         checkLessonsHold(input.lessons, input.identities, input.snap.repoEndpoint),
-    ];
+    ], input.rateLimited ?? new Set());
 }

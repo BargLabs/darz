@@ -33,6 +33,32 @@ export function isGitHubActionsLogin(login: string): boolean {
   return login.replace(/\[bot\]$/i, "").toLowerCase() === GITHUB_ACTIONS_SLUG;
 }
 
+/**
+ * Dependency-update bots: they open pull requests that bump dependencies, and
+ * often workflow pins, on a schedule; they are not coding agents. A login on
+ * this list is not detected from merge authors, and its merges are not counted
+ * in check 6, unless the repository declares it (a flag or .github/darz.json).
+ * Detection from collaborators, ruleset bypass actors and CODEOWNERS is
+ * unchanged, so check 4 still sees one that can bypass a rule.
+ */
+export const DEPENDENCY_BOT_LOGINS: readonly string[] = ["dependabot[bot]", "renovate[bot]", "pre-commit-ci[bot]"];
+
+export function isDependencyBotLogin(login: string): boolean {
+  const l = login.toLowerCase();
+  return DEPENDENCY_BOT_LOGINS.includes(l);
+}
+
+/**
+ * The agent identity a merged pull request's author counts as in check 6, or
+ * undefined: a dependency-update bot counts only when declared.
+ */
+export function agentMergeAuthor(ids: readonly AgentIdentity[], login: string): AgentIdentity | undefined {
+  const id = matchLogin(ids, login);
+  if (id === undefined) return undefined;
+  if (isDependencyBotLogin(login) && id.source !== "declared") return undefined;
+  return id;
+}
+
 export function isBotLogin(login: string): boolean {
   return /\[bot\]$/i.test(login);
 }
@@ -171,7 +197,8 @@ export interface DeclaredInput {
  * collaborators list, a ruleset's `Integration` bypass actors, CODEOWNERS
  * entries, or the authors of the merged pull requests read for check 6.
  * github-actions[bot] is not detected from collaborators, CODEOWNERS or merge
- * authors: see GITHUB_ACTIONS_APP_ID.
+ * authors: see GITHUB_ACTIONS_APP_ID. A dependency-update bot is not detected
+ * from merge authors: see DEPENDENCY_BOT_LOGINS.
  */
 export function collectIdentities(snap: Snapshot, flags: DeclaredInput): IdentitySet {
   const set = new IdentitySet();
@@ -222,7 +249,7 @@ export function collectIdentities(snap: Snapshot, flags: DeclaredInput): Identit
 
   for (const p of snap.merges.merged) {
     const login = p.user?.login;
-    if (typeof login !== "string" || isGitHubActionsLogin(login)) continue;
+    if (typeof login !== "string" || isGitHubActionsLogin(login) || isDependencyBotLogin(login)) continue;
     if (p.user?.type === "Bot" || isBotLogin(login)) set.add("app", botSlug(login), null, "detected", "merge_authors");
   }
   return set;

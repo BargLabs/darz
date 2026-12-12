@@ -6,7 +6,7 @@ import { GraphQLReader, readRulesetRoles } from "./github/graphql.js";
 import { readLessons } from "./github/lessons.js";
 import { candidateChanges, ownerType, readApp, readCandidatesAtMerges, readOrgInstallations, readOrgMembership, readPullDetail, readSnapshot, } from "./github/snapshot.js";
 import { gateSet } from "./gates.js";
-import { collectIdentities, finaliseIdentities, matchLogin } from "./identities.js";
+import { agentMergeAuthor, collectIdentities, finaliseIdentities, } from "./identities.js";
 import { TOOL_NAME, TOOL_VERSION } from "./version.js";
 export const DEFAULT_MERGES = 50;
 export function parseRepo(repo) {
@@ -61,7 +61,7 @@ export async function assess(o) {
         appSlugsSharingId = set.appSlugsSharingId();
         const agentPulls = snap.merges.merged.flatMap((p) => {
             const login = p.user?.login;
-            return typeof login === "string" && typeof p.number === "number" && matchLogin(identities, login) ? [p.number] : [];
+            return typeof login === "string" && typeof p.number === "number" && agentMergeAuthor(identities, login) ? [p.number] : [];
         });
         const details = await Promise.all(agentPulls.map((n) => readPullDetail(client, snap, n)));
         agentPulls.forEach((n, i) => pullDetails.set(n, details[i]));
@@ -101,6 +101,8 @@ export async function assess(o) {
     // Check 7 reads lesson files at the default branch's head, always, so a pull
     // request checked with --ref cannot remove the lesson that judges it.
     const lessons = await readLessons(client, snap, o.ref ?? null);
+    const reads = [...client.log().map((e) => ({ ...e, endpoint: `GET ${e.endpoint}` })), ...graphqlLog];
+    const refused = reads.filter((e) => e.errorKind === "rate_limited");
     const checks = evaluate({
         snap,
         identities,
@@ -115,6 +117,7 @@ export async function assess(o) {
         ...(orgInstallations !== undefined ? { orgInstallations } : {}),
         ...(rulesetRoles !== undefined ? { rulesetRoles } : {}),
         lessons,
+        rateLimited: new Set(refused.map((e) => e.endpoint)),
     });
     const c = snap.classic;
     const classicProtection = !c
@@ -124,7 +127,6 @@ export async function assess(o) {
             : c.state === "absent"
                 ? { state: "absent", basis: c.why }
                 : { state: "unreadable", basis: "not_permitted_or_error" };
-    const reads = [...client.log().map((e) => ({ ...e, endpoint: `GET ${e.endpoint}` })), ...graphqlLog];
     return {
         repository: `${parsed.owner}/${parsed.name}`,
         apiUrl: client.apiUrl,
@@ -139,5 +141,8 @@ export async function assess(o) {
         reads,
         identities,
         checks,
+        repositoryRateLimited: !snap.repositoryReadable && snap.repo.state === "error" && snap.repo.errorKind === "rate_limited",
+        rateLimitedReads: refused.length,
+        rateLimitRetry: client.rateLimitRetry(),
     };
 }

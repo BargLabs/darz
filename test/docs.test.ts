@@ -52,6 +52,23 @@ describe("README", () => {
     expect(readme).toMatch(/unverifiable/);
     expect(readme).toMatch(/administration/);
   });
+  it("names the three commands, gate available and claim and attest planned, and keeps the bare form", () => {
+    expect(readme).toContain("Darz is three checks under one command");
+    expect(readme).toMatch(/`darz gate`\*\*, is what this package does today/);
+    expect(readme).toMatch(/`darz claim`\*\*, is planned/);
+    expect(readme).toMatch(/`darz attest`\*\*, is planned/);
+    expect(readme).toContain("darz gate <owner>/<repo>");
+    expect(readme).toMatch(/`darz <owner>\/<repo> \[options\]`, still works/);
+  });
+  it("gives the token order, the rate limit, and that Darz never uses a gh token's write scopes", () => {
+    const token = readme.slice(readme.indexOf("### Token"), readme.indexOf("| Option | Meaning |"));
+    expect(token.length).toBeGreaterThan(0);
+    const order = ["`--token-env <name>`", "`GITHUB_TOKEN`", "`gh auth token --hostname <host>`", "`gh auth login`"].map((s) => token.indexOf(s));
+    expect(order.every((i) => i >= 0)).toBe(true);
+    expect([...order].sort((x, y) => x - y)).toEqual(order);
+    expect(token).toContain("60 an hour");
+    expect(token).toMatch(/write scopes\. Darz never uses them/);
+  });
   it("keeps the Built by Barg Labs line", () => {
     expect(readme).toContain("Built by [Barg Labs](https://barglabs.ai).");
   });
@@ -65,6 +82,10 @@ describe("package", () => {
     expect(pkg.license).toBe("Apache-2.0");
     expect(Object.keys(pkg.dependencies ?? {})).toEqual([]);
     expect(pkg.version).toBe(TOOL_VERSION);
+  });
+  it("describes the three commands in one line and carries the attestation keyword", () => {
+    expect(pkg.description).toMatch(/^Three checks under one command: darz gate, .*available now; darz claim and darz attest, planned\.$/);
+    expect(pkg.keywords).toContain("attestation");
   });
   it("every source and test file carries an Apache-2.0 SPDX header", () => {
     const files = repoFiles().filter((f) => /^(?:src|test)\//.test(f) && f.endsWith(".ts"));

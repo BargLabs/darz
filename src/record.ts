@@ -67,7 +67,7 @@ export function buildRecord(a: Assessment, options: RecordOptions): DarzRecord {
     agentIdentities: a.identities,
     checks: a.checks,
     summary: { pass: count("pass"), fail: count("fail"), unverifiable: count("unverifiable"), context: count("context") },
-    exitCode: exitCodeFor(a.repositoryReadable, a.checks),
+    exitCode: exitCodeFor(a.repositoryReadable, a.checks, a.repositoryRateLimited === true),
   };
 }
 

@@ -4,8 +4,9 @@ import { CODEOWNERS_LOCATIONS } from "./codeowners.js";
 import { globBody } from "./glob.js";
 /**
  * The files that judge an agent's work: CI and actions, test configuration,
- * coverage configuration and Darz lessons. The CODEOWNERS file in use is added by the
- * caller, as is Darz's own configuration file.
+ * coverage configuration, Darz lessons, and Claude Approvals' policy, classifier and
+ * review-instruction files. The CODEOWNERS file in use is added by the caller, as is
+ * Darz's own configuration file.
  */
 export const DEFAULT_GATE_PATTERNS = [
     ".github/workflows/**",
@@ -27,6 +28,18 @@ export const DEFAULT_GATE_PATTERNS = [
     "**/.coveragerc",
     "**/sonar-project.properties",
     ".github/darz/lessons/**",
+    // Claude Approvals (part of Claude Ship) reads its policy files to decide when Claude
+    // may approve a pull request, and Claude's approving review can meet a rule that requires
+    // one approval. Policy files can sit in any directory, and Approvals reads `.yaml` where
+    // `.yml` is absent. A policy can ask for less on the answer of a classifier under
+    // `.claude/classifiers/`, or of Code Review, which takes its instructions from the root
+    // REVIEW.md. Approvals lists all of these as protected files
+    // (code.claude.com/docs/en/approvals-policy). No probes for these: in a repository with
+    // no policy file, none of them can make Claude approve.
+    "**/.claude/approvals.yml",
+    "**/.claude/approvals.yaml",
+    "**/.claude/classifiers/**",
+    "REVIEW.md",
 ];
 export const DARZ_CONFIG_PATH = ".github/darz.json";
 const cache = new Map();
@@ -116,6 +129,57 @@ export function holdsTestSettings(path, text) {
     if (name === "setup.cfg")
         return /^\s*\[(tool:pytest|coverage:[^\]]+)\]/m.test(text);
     return false;
+}
+const VERSION_LINE = /^[-+]\s*"version"\s*:\s*"[^"\\]*"\s*,?\s*$/;
+/**
+ * Does a package.json patch change one `"version"` line and nothing else? A
+ * filter only: the line could belong to a nested object, so
+ * {@link differsOnlyInVersion} decides, from both versions of the file.
+ */
+export function isVersionOnlyPatch(path, patch) {
+    if (path.slice(path.lastIndexOf("/") + 1) !== "package.json" || typeof patch !== "string")
+        return false;
+    const changed = patch.split("\n").filter((l) => (l.startsWith("-") || l.startsWith("+")) && !l.startsWith("---") && !l.startsWith("+++"));
+    return (changed.length === 2 &&
+        changed.some((l) => l.startsWith("-")) &&
+        changed.some((l) => l.startsWith("+")) &&
+        changed.every((l) => VERSION_LINE.test(l)));
+}
+function sameJson(a, b) {
+    if (a === b)
+        return true;
+    if (typeof a !== "object" || typeof b !== "object" || a === null || b === null)
+        return false;
+    if (Array.isArray(a) !== Array.isArray(b))
+        return false;
+    if (Array.isArray(a) && Array.isArray(b))
+        return a.length === b.length && a.every((x, i) => sameJson(x, b[i]));
+    const ka = Object.keys(a);
+    const kb = Object.keys(b);
+    return (ka.length === kb.length &&
+        ka.every((k) => Object.hasOwn(b, k) && sameJson(a[k], b[k])));
+}
+/**
+ * Are two package.json texts the same apart from a different top-level
+ * `version`? Either one not parsing as an object is `false`.
+ */
+export function differsOnlyInVersion(before, after) {
+    const parse = (t) => {
+        try {
+            const v = JSON.parse(t.replace(/^\uFEFF/, ""));
+            return typeof v === "object" && v !== null && !Array.isArray(v) ? v : null;
+        }
+        catch {
+            return null;
+        }
+    };
+    const b = parse(before);
+    const a = parse(after);
+    if (!a || !b || a.version === b.version)
+        return false;
+    const { version: _bv, ...restB } = b;
+    const { version: _av, ...restA } = a;
+    return sameJson(restB, restA);
 }
 export function gateSet(extraGlobs, codeownersInUse, candidateGates = []) {
     const patterns = [...new Set([...DEFAULT_GATE_PATTERNS, ...extraGlobs])];

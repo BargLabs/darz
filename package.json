@@ -1,7 +1,7 @@
 {
   "name": "@barglabs/darz",
-  "version": "0.6.2",
-  "description": "Read-only check of whether a GitHub repository's gate holds against AI coding agents.",
+  "version": "0.6.3",
+  "description": "Three checks under one command: darz gate, a read-only check of whether a GitHub repository's gate holds against AI coding agents, available now; darz claim and darz attest, planned.",
   "license": "Apache-2.0",
   "repository": {
     "type": "git",
@@ -20,7 +20,8 @@
     "ai-agents",
     "coding-agents",
     "governance",
-    "security"
+    "security",
+    "attestation"
   ],
   "type": "module",
   "bin": {

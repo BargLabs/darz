@@ -6,6 +6,8 @@ import type { Reason } from "./types.js";
 /** Every reason code a row can carry, with its message. docs/checks.md mirrors this table. */
 export const REASONS: Record<string, string> = {
   repository_unreadable: "The repository itself could not be read.",
+  rate_limited:
+    "GitHub refused these reads for rate limiting, so what they would have said is unknown; run Darz again later. A quota check (GET /rate_limit) does not prove the API will answer.",
   no_agent_identities: "No agent identity was declared or detected, so there is nothing to check against.",
   config_invalid: ".github/darz.json exists but is not valid; declared agents and gates are unknown.",
   config_unreadable: ".github/darz.json could not be read; declared agents and gates are unknown.",
@@ -29,7 +31,7 @@ export const REASONS: Record<string, string> = {
   gate_files_unowned: "These gate files have no code owner.",
   new_gate_paths_unowned:
     "These paths are not in the tree but would change the gate if added, and have no code owner: a CODEOWNERS location GitHub reads before the file in use, or a new file in a gate directory.",
-  no_codeowners_file: "No CODEOWNERS file exists in any location GitHub reads.",
+  no_codeowners_file: "No CODEOWNERS file exists in any location GitHub reads, so no gate file has a code owner.",
   code_owner_review_not_required: "The default branch does not require code-owner review.",
 
   no_pull_request_rule: "No rule or classic protection requires a pull request on the default branch.",
