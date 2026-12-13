@@ -19,21 +19,21 @@ Darz is three checks under one command, `darz`:
 
 In this version, `darz claim` and `darz attest` print what they will do and exit `64`. They read nothing and write nothing.
 
-**Status: v0.6.3, early. GitHub only. Use the GitHub Action pinned to a release's full commit SHA, install the CLI from npm, or install from source.**
+**Status: v0.6.4, early. GitHub only. Use the GitHub Action pinned to a release's full commit SHA, install the CLI from npm, or install from source.**
 
 ## Install from npm
 
 The package is `@barglabs/darz`; the command it installs is `darz`. You need Node 22 or later.
 
 ```sh
-npm install --global @barglabs/darz@0.6.3
+npm install --global @barglabs/darz@0.6.4
 darz --help
 ```
 
 Or run a pinned version without installing it:
 
 ```sh
-npx @barglabs/darz@0.6.3 --help
+npx @barglabs/darz@0.6.4 --help
 ```
 
 Each version is published from this repository's release workflow with npm provenance, which links the package to the commit and workflow run that built it. To verify it, run `npm audit signatures` in a project that installs `@barglabs/darz`.

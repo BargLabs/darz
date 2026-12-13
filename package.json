@@ -1,6 +1,6 @@
 {
   "name": "@barglabs/darz",
-  "version": "0.6.3",
+  "version": "0.6.4",
   "description": "Three checks under one command: darz gate, a read-only check of whether a GitHub repository's gate holds against AI coding agents, available now; darz claim and darz attest, planned.",
   "license": "Apache-2.0",
   "repository": {
@@ -24,6 +24,12 @@
     "attestation"
   ],
   "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
   "bin": {
     "darz": "dist/bin.js"
   },
