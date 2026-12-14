@@ -21,6 +21,8 @@ In this version, `darz claim` and `darz attest` print what they will do and exit
 
 **Status: v0.6.4, early. GitHub only. Use the GitHub Action pinned to a release's full commit SHA, install the CLI from npm, or install from source.**
 
+We ran the gate check on [482 public GitHub repositories](https://www.barglabs.ai/writing/darz-gate-scan). [Explore the results in the Hugging Face Space](https://huggingface.co/spaces/BargLabs/darz) or [download the anonymised dataset](https://huggingface.co/datasets/BargLabs/darz-gate-scan).
+
 ## Install from npm
 
 The package is `@barglabs/darz`; the command it installs is `darz`. You need Node 22 or later.
