@@ -246,7 +246,12 @@ interface Run {
 
 async function run(
   argv: (out: string) => string[],
-  opts: { env?: Record<string, string>; fx?: ReturnType<typeof goodFixture>; gh?: (host: string) => Promise<string | undefined> } = {},
+  opts: {
+    env?: Record<string, string>;
+    fx?: ReturnType<typeof goodFixture>;
+    gh?: (host: string) => Promise<string | undefined>;
+    runCejel?: (args: string[]) => Promise<number | undefined>;
+  } = {},
 ): Promise<Run> {
   const out = join(mkdtempSync(join(tmpdir(), "darz-test-")), "out");
   const f = fixtureFetch(opts.fx ?? goodFixture());
@@ -263,6 +268,7 @@ async function run(
       ghHosts.push(host);
       return opts.gh ? opts.gh(host) : undefined;
     },
+    ...(opts.runCejel ? { runCejel: opts.runCejel } : {}),
   });
   const files = existsSync(out) ? Object.fromEntries(readdirSync(out).map((n) => [n, readFileSync(join(out, n))])) : {};
   return { code, stdout, stderr, out, files, calls: f.calls as Run["calls"], ghHosts };
@@ -330,40 +336,94 @@ describe("darz gate", () => {
   });
 });
 
-describe("darz claim and darz attest", () => {
-  for (const [cmd, what] of [
-    ["claim", /claim check/],
-    ["attest", /attestation/],
-  ] as const) {
-    it(`${cmd} prints one planned line, exits 64, reads nothing and writes nothing`, async () => {
-      for (const extra of [[], [REPO], [REPO, "--agent", "coder-agent"], ["--help"]]) {
-        const r = await run((out) => [cmd, ...extra, "--out", out], { env: { GITHUB_TOKEN: SENTINEL } });
-        expect(r.code, extra.join(" ")).toBe(64);
-        expect(r.stdout).toBe("");
-        const lines = r.stderr.split("\n");
-        expect(lines).toHaveLength(2);
-        expect(lines[1]).toBe("");
-        const line = lines[0] as string;
-        expect(line).toMatch(new RegExp(`^darz ${cmd}: `));
-        expect(line).toMatch(what);
-        expect(line).toMatch(/not in this version/);
-        expect(line).toMatch(/README/);
-        expect(line).not.toMatch(/\d/);
-        expect(r.calls).toEqual([]);
-        expect(r.ghHosts).toEqual([]);
-        expect(existsSync(r.out)).toBe(false);
-      }
+describe("darz claim", () => {
+  it("prints one planned line, exits 64, reads nothing and writes nothing", async () => {
+    for (const extra of [[], [REPO], [REPO, "--agent", "coder-agent"], ["--help"]]) {
+      const r = await run((out) => ["claim", ...extra, "--out", out], { env: { GITHUB_TOKEN: SENTINEL } });
+      expect(r.code, extra.join(" ")).toBe(64);
+      expect(r.stdout).toBe("");
+      const lines = r.stderr.split("\n");
+      expect(lines).toHaveLength(2);
+      expect(lines[1]).toBe("");
+      const line = lines[0] as string;
+      expect(line).toMatch(/^darz claim: /);
+      expect(line).toMatch(/claim check/);
+      expect(line).toMatch(/not in this version/);
+      expect(line).toMatch(/README/);
+      expect(line).not.toMatch(/\d/);
+      expect(r.calls).toEqual([]);
+      expect(r.ghHosts).toEqual([]);
+      expect(existsSync(r.out)).toBe(false);
+    }
+  });
+});
+
+// The release certificate is Cejel's (AGPL-3.0-only). darz attest runs Cejel's own command,
+// `cejel attest`, as a separate program: Darz neither bundles nor imports Cejel, so the two
+// cannot give different answers on the same inputs.
+describe("darz attest runs cejel attest", () => {
+  const ARGS = [REPO, "--release", "v1.2.0", "--gate", "darz-record.json", "--out", "cert"];
+
+  for (const exit of [0, 1, 2, 64]) {
+    it(`passes its arguments to cejel attest unchanged and exits with cejel's code ${exit}`, async () => {
+      const seen: string[][] = [];
+      const r = await run(() => ["attest", ...ARGS], {
+        env: { GITHUB_TOKEN: SENTINEL },
+        runCejel: async (args) => {
+          seen.push(args);
+          return exit;
+        },
+      });
+      expect(seen).toEqual([["attest", ...ARGS]]);
+      expect(r.code).toBe(exit);
+      expect(r.stdout).toBe("");
+      expect(r.stderr).toBe("");
+      expect(r.calls).toEqual([]);
+      expect(r.ghHosts).toEqual([]);
     });
   }
+
+  it("when cejel is not installed, says how to get it, exits 64 and writes nothing", async () => {
+    for (const runCejel of [async () => undefined, undefined]) {
+      const r = await run((out) => ["attest", ...ARGS.slice(0, -2), "--out", out], runCejel ? { runCejel } : {});
+      expect(r.code).toBe(64);
+      expect(r.stdout).toBe("");
+      expect(r.stderr).toMatch(/^darz attest: /);
+      expect(r.stderr).toContain("cejel attest");
+      expect(r.stderr).toContain("@cejel/cejel");
+      expect(r.stderr).toContain("AGPL-3.0-only");
+      expect(r.calls).toEqual([]);
+      expect(existsSync(r.out)).toBe(false);
+    }
+  });
+
+  it("darz attest --help prints its usage, exits 0 and does not run cejel", async () => {
+    let ran = false;
+    const r = await run(() => ["attest", "--help"], { runCejel: async () => ((ran = true), 0) });
+    expect(r.code).toBe(0);
+    expect(ran).toBe(false);
+    expect(r.stdout).toMatch(/^Usage: darz attest /);
+    expect(r.stdout).toContain("cejel attest");
+    expect(r.stdout).toContain("@cejel/cejel");
+  });
+
+  it("darz attest with no arguments is a usage error and does not run cejel", async () => {
+    let ran = false;
+    const r = await run(() => ["attest"], { runCejel: async () => ((ran = true), 0) });
+    expect(r.code).toBe(64);
+    expect(ran).toBe(false);
+    expect(r.stderr).toMatch(/Usage: darz attest /);
+  });
 });
 
 describe("help", () => {
-  it("darz --help lists gate as available and claim and attest as planned, then points to darz gate --help", async () => {
+  it("darz --help lists gate and attest as available and claim as planned, then points to darz gate --help", async () => {
     const r = await run(() => ["--help"]);
     expect(r.code).toBe(0);
     expect(r.stdout).toMatch(/^\s+gate\s.*$/m);
     expect(r.stdout).toMatch(/^\s+claim\s.*planned.*$/m);
-    expect(r.stdout).toMatch(/^\s+attest\s.*planned.*$/m);
+    expect(r.stdout).toMatch(/^\s+attest\s.*cejel attest.*$/m);
+    expect(r.stdout).not.toMatch(/^\s+attest\s.*planned.*$/m);
     expect(r.stdout).not.toMatch(/^\s+gate\s.*planned.*$/m);
     expect(r.stdout.indexOf("darz gate --help")).toBeGreaterThan(r.stdout.indexOf("attest"));
     expect(r.stdout).not.toContain("--agent-app");

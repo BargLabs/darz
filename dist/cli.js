@@ -20,8 +20,8 @@ Commands:
            agents, read from its settings and files (GET requests only)
   claim    planned: the claim check, which will compare a coding agent's
            completion report with the repository's record
-  attest   planned: the release attestation, which will record what the
-           checks found for a release
+  attest   the release certificate: runs Cejel's cejel attest, a separate
+           program you install yourself (@cejel/cejel, AGPL-3.0-only)
 
 darz <owner>/<repo>, with no command, runs the gate check, as before.
 
@@ -30,10 +30,18 @@ darz <owner>/<repo>, with no command, runs the gate check, as before.
 
 Run darz gate --help for the gate check's options.
 `;
-const PLANNED = {
-    claim: "darz claim: the claim check, which will compare a coding agent's completion report with the repository's record, is not in this version; the README has more.\n",
-    attest: "darz attest: the release attestation, which will record what the checks found for a release, is not in this version; the README has more.\n",
-};
+const PLANNED_CLAIM = "darz claim: the claim check, which will compare a coding agent's completion report with the repository's record, is not in this version; the README has more.\n";
+export const ATTEST_USAGE = `Usage: darz attest <owner>/<repo> --release <tag|sha> --gate <file> --out <dir> [options]
+
+darz attest runs Cejel's release certificate command, cejel attest, with the same
+arguments, and exits with its code: 0 holds, 1 failed, 2 not known, 64 usage.
+Cejel builds the release record from the gate record and the claim records and
+renders the certificate. Run cejel attest --help for its options.
+
+Cejel is a separate program under AGPL-3.0-only. Darz does not bundle it:
+install it yourself with npm install --global @cejel/cejel
+`;
+const CEJEL_NOT_INSTALLED = "darz attest: runs Cejel's cejel attest, which is not installed. Cejel is a separate program (AGPL-3.0-only); install it with npm install --global @cejel/cejel, then run darz attest again.\n";
 export const GATE_USAGE = `Usage: darz gate <owner>/<repo> [options]
 
 darz <owner>/<repo> [options], with no command, still works and runs the same check.
@@ -260,9 +268,26 @@ export async function main(argv, io) {
     // A command, if any, is the first argument. With none, the arguments are the
     // gate check's, so `darz <owner>/<repo>` runs exactly what `darz gate` runs.
     const command = argv[0];
-    if (command === "claim" || command === "attest") {
-        io.stderr(PLANNED[command]);
+    if (command === "claim") {
+        io.stderr(PLANNED_CLAIM);
         return EXIT.usage;
+    }
+    if (command === "attest") {
+        const rest = argv.slice(1);
+        if (rest.includes("--help") || rest.includes("-h")) {
+            io.stdout(ATTEST_USAGE);
+            return 0;
+        }
+        if (rest.length === 0) {
+            io.stderr(`darz attest: give the release to certify\n\n${ATTEST_USAGE}`);
+            return EXIT.usage;
+        }
+        const code = io.runCejel ? await io.runCejel(["attest", ...rest]) : undefined;
+        if (code === undefined) {
+            io.stderr(CEJEL_NOT_INSTALLED);
+            return EXIT.usage;
+        }
+        return code;
     }
     const gate = command === "gate";
     if (!gate && argv.length === 0) {

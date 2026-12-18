@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Barg Labs
+import { spawnCejel } from "./cejel.js";
 import { main } from "./cli.js";
 import { ghAuthToken } from "./gh-token.js";
 import { platformFetch } from "./github/platform-fetch.js";
@@ -10,6 +11,7 @@ main(process.argv.slice(2), {
     stdout: (s) => process.stdout.write(s),
     stderr: (s) => process.stderr.write(s),
     ghToken: (host) => ghAuthToken(host),
+    runCejel: (args) => spawnCejel(args),
 }).then((code) => {
     process.exitCode = code;
 }, () => {

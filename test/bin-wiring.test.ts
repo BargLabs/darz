@@ -19,3 +19,13 @@ describe("the binary asks gh for a token", () => {
     });
   }
 });
+
+describe("the binary runs cejel attest as a separate program", () => {
+  for (const file of ["src/bin.ts", "dist/bin.js"]) {
+    it(`${file} imports spawnCejel and passes it to main as runCejel`, () => {
+      const text = readFileSync(join(root, file), "utf8");
+      expect(text).toMatch(/import\s*\{\s*spawnCejel\s*\}\s*from\s*"\.\/cejel\.js"/);
+      expect(text).toMatch(/runCejel:\s*\(args\)\s*=>\s*spawnCejel\(args\)/);
+    });
+  }
+});
