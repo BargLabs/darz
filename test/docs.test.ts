@@ -52,11 +52,12 @@ describe("README", () => {
     expect(readme).toMatch(/unverifiable/);
     expect(readme).toMatch(/administration/);
   });
-  it("names the three commands, gate available and claim and attest planned, and keeps the bare form", () => {
+  it("names the three commands, gate and attest available and claim planned, and keeps the bare form", () => {
     expect(readme).toContain("Darz is three checks under one command");
     expect(readme).toMatch(/`darz gate`\*\*, is what this package does today/);
     expect(readme).toMatch(/`darz claim`\*\*, is planned/);
-    expect(readme).toMatch(/`darz attest`\*\*, is planned/);
+    expect(readme).toMatch(/`darz attest`\*\*, runs Cejel's `cejel attest`/);
+    expect(readme).toContain("AGPL-3.0-only");
     expect(readme).toContain("darz gate <owner>/<repo>");
     expect(readme).toMatch(/`darz <owner>\/<repo> \[options\]`, still works/);
   });
@@ -84,7 +85,7 @@ describe("package", () => {
     expect(pkg.version).toBe(TOOL_VERSION);
   });
   it("describes the three commands in one line and carries the attestation keyword", () => {
-    expect(pkg.description).toMatch(/^Three checks under one command: darz gate, .*available now; darz claim and darz attest, planned\.$/);
+    expect(pkg.description).toMatch(/^Three checks under one command: darz gate, .*available now; darz attest, which runs Cejel's cejel attest; darz claim, planned\.$/);
     expect(pkg.keywords).toContain("attestation");
   });
   it("every source and test file carries an Apache-2.0 SPDX header", () => {
@@ -117,11 +118,22 @@ describe("workflows", () => {
 
 describe("CI", () => {
   const ci = read(".github/workflows/ci.yml");
-  it("reads contents only and has one job named test", () => {
+  it("reads contents only and has the job named test, then the windows job", () => {
     expect(ci).toMatch(/^permissions:\n {2}contents: read$/m);
     expect(ci).toMatch(/^jobs:\n {2}test:$/m);
     const jobs = ci.slice(ci.indexOf("\njobs:\n"));
-    expect([...jobs.matchAll(/^ {2}[a-z][\w-]*:$/gm)].map((m) => m[0].trim())).toEqual(["test:"]);
+    expect([...jobs.matchAll(/^ {2}[a-z][\w-]*:$/gm)].map((m) => m[0].trim())).toEqual(["test:", "windows:"]);
+  });
+
+  // darz-dev#112: darz attest against the published Cejel, installed globally with npm on
+  // Windows, where PATH holds npm's cejel.cmd shim.
+  it("runs the cejel tests on Windows against a global npm install of Cejel", () => {
+    const windows = ci.slice(ci.indexOf("\n  windows:\n"));
+    expect(windows).toMatch(/^ {4}runs-on: windows-latest$/m);
+    expect(windows).toMatch(/^ {8}run: npm install --global @cejel\/cejel@\d+\.\d+\.\d+$/m);
+    expect(windows).toMatch(/^ {10}DARZ_REAL_CEJEL: "1"$/m);
+    expect(windows).toMatch(/run: pnpm exec vitest run test\/cejel-run\.test\.ts test\/cejel-windows\.test\.ts$/m);
+    for (const m of windows.matchAll(/^\s*- uses: (\S+)/gm)) expect(m[1]).toMatch(/@[0-9a-f]{40}$/);
   });
 
   // A matrix would report its legs as "test (22)" and "test (24)",

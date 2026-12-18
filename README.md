@@ -15,11 +15,11 @@ Darz is three checks under one command, `darz`:
 
 - **The gate check, `darz gate`**, is what this package does today: it checks whether the repository's gate holds against coding agents, as described below.
 - **The claim check, `darz claim`**, is planned: it will compare a coding agent's completion report with the repository's record.
-- **The attestation, `darz attest`**, is planned: it will record what the checks found for a release.
+- **The release certificate, `darz attest`**, runs Cejel's `cejel attest` with the same arguments and exits with its code. Cejel builds the release record from the gate record and the claim records and renders the certificate. Cejel is a separate program under AGPL-3.0-only: Darz does not bundle or import it, so install it yourself (`npm install --global @cejel/cejel`). Without it, `darz attest` says so and exits `64`.
 
-In this version, `darz claim` and `darz attest` print what they will do and exit `64`. They read nothing and write nothing.
+In this version, `darz claim` prints what it will do and exits `64`. It reads nothing and writes nothing.
 
-**Status: v0.6.4, early. GitHub only. Use the GitHub Action pinned to a release's full commit SHA, install the CLI from npm, or install from source.**
+**Status: v0.7.0, early. GitHub only. Use the GitHub Action pinned to a release's full commit SHA, install the CLI from npm, or install from source.**
 
 We ran the gate check on [482 public GitHub repositories](https://www.barglabs.ai/writing/darz-gate-scan). [Explore the results in the Hugging Face Space](https://huggingface.co/spaces/BargLabs/darz) or [download the anonymised dataset](https://huggingface.co/datasets/BargLabs/darz-gate-scan).
 
@@ -28,14 +28,14 @@ We ran the gate check on [482 public GitHub repositories](https://www.barglabs.a
 The package is `@barglabs/darz`; the command it installs is `darz`. You need Node 22 or later.
 
 ```sh
-npm install --global @barglabs/darz@0.6.4
+npm install --global @barglabs/darz@0.7.0
 darz --help
 ```
 
 Or run a pinned version without installing it:
 
 ```sh
-npx @barglabs/darz@0.6.4 --help
+npx @barglabs/darz@0.7.0 --help
 ```
 
 Each version is published from this repository's release workflow with npm provenance, which links the package to the commit and workflow run that built it. To verify it, run `npm audit signatures` in a project that installs `@barglabs/darz`.
@@ -331,7 +331,7 @@ The gate check signs nothing and holds no key. To sign the Statement, wrap `darz
 | `2` | No check failed, but at least one is unverifiable. Also when GitHub refused the repository read itself for rate limiting: every check is then unverifiable with reason `rate_limited`. |
 | `3` | The repository itself could not be read, for a reason other than rate limiting. |
 
-An unverifiable row never exits `0`. A usage error exits `64`, as do the planned `darz claim` and `darz attest`, and an internal error exits `70`.
+An unverifiable row never exits `0`. A usage error exits `64`, as does the planned `darz claim`, and so does `darz attest` when Cejel is not installed; an internal error exits `70`. Otherwise `darz attest` exits with `cejel attest`'s code.
 
 ## Why "Darz"
 
