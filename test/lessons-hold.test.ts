@@ -614,3 +614,21 @@ describe("check 7: owner and kind (lesson format 0.2)", () => {
     expect(line).not.toContain("lesson-20 ");
   });
 });
+
+
+describe("starter lesson isolation", () => {
+  it("does not read starter files as repository lessons", async () => {
+    const fx = fixtureWith({ "lessons/starter/no-agent-todos.json": lessonJson("no-agent-todos", FORBID_TODO) }, []);
+    const { row, calls } = await run(fx);
+    expect(row.status).toBe("context");
+    expect(codes(row)).toContain("no_lessons");
+    expect(calls.some((call) => call.url.includes("contents/lessons/starter"))).toBe(false);
+  });
+
+  it("reports the placeholder team as written when a copied lesson is in force", async () => {
+    const text = lessonJson("starter-owner", FORBID_TODO, { format: "darz-lesson-0.2", owner: "@your-org/your-team", kind: "codebase_invariant" });
+    const { row } = await run(fixtureWith({ "src/a.ts": "ok\n" }, [{ name: "starter-owner.json", text }]));
+    expect(row.status).toBe("pass");
+    expect(row.context).toContain("Lessons owned by a team, reported as written; its members were not read, so whether an agent identity is among them is unknown: starter-owner (@your-org/your-team).");
+  });
+});

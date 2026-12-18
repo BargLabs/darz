@@ -44,7 +44,7 @@ jobs:
 
   # darz attest on Windows, against the published Cejel installed the way its users install it.
   # A global npm install puts a cejel.cmd shim on PATH, which Node does not run without a shell
-  # (darz-dev#112). A separate job, so the "test" check the ruleset requires keeps its name.
+  # A separate job keeps the required "test" check name unchanged.
   windows:
     runs-on: windows-latest
     steps:

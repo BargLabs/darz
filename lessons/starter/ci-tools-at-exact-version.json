@@ -1,0 +1,22 @@
+{
+  "format": "darz-lesson-0.2",
+  "id": "ci-tools-at-exact-version",
+  "statement": "Pin checking tools to a concrete version in workflows. A tool run at @latest can change results between runs, making version drift look like tampering.",
+  "owner": "@your-org/your-team",
+  "kind": "codebase_invariant",
+  "evidence": [
+    {
+      "kind": "url",
+      "ref": "https://www.barglabs.ai/writing/starter-lessons"
+    }
+  ],
+  "check": {
+    "kind": "forbid",
+    "paths": [
+      ".github/workflows/*.yml",
+      ".github/workflows/*.yaml"
+    ],
+    "pattern": "\\b(?:npx|bunx|dlx)\\b.*@latest\\b",
+    "match": "regex"
+  }
+}

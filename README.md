@@ -207,6 +207,8 @@ A lesson takes effect only when the latest change to its file was approved, on t
 
 Lesson files are gate files, so check 1 requires them to have a code owner. Check 7 always reads them from the default branch, even when `--ref` points at another commit, so a pull request cannot delete the lesson that judges it. See [`docs/checks.md`](docs/checks.md#7-lessons_hold).
 
+Optional [starter lessons](docs/lessons-starter.md) provide examples to review and adopt.
+
 ## What `unverifiable` means
 
 `unverifiable` means Darz could not decide. A read was refused or failed, or a field it needs was missing from a response. The row's reasons name what was missing. Darz never treats a setting it cannot read as met, and never fails a check because something is absent.

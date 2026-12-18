@@ -1,0 +1,21 @@
+{
+  "format": "darz-lesson-0.2",
+  "id": "no-agent-wildcard-script-execution",
+  "statement": "Avoid wildcard permissions that let an agent run arbitrary repository scripts: if the agent can write files, it may put denied commands in a script and run it.",
+  "owner": "@your-org/your-team",
+  "kind": "codebase_invariant",
+  "evidence": [
+    {
+      "kind": "url",
+      "ref": "https://www.barglabs.ai/writing/starter-lessons"
+    }
+  ],
+  "check": {
+    "kind": "forbid",
+    "paths": [
+      "**/.claude/settings.json"
+    ],
+    "pattern": "\"Bash\\((?:(?:ba|z)?sh(?::\\*|\\s+[^)\":]*\\*)|\\./[^)\":]*\\*)",
+    "match": "regex"
+  }
+}

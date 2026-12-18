@@ -1,0 +1,33 @@
+{
+  "format": "darz-lesson-0.2",
+  "id": "no-token-in-clone-url",
+  "statement": "Keep credentials out of clone URLs: they can appear in process arguments and in the cloned repository’s origin configuration. Use a token-free URL and an appropriate credential mechanism.",
+  "owner": "@your-org/your-team",
+  "kind": "codebase_invariant",
+  "evidence": [
+    {
+      "kind": "url",
+      "ref": "https://www.barglabs.ai/writing/starter-lessons"
+    }
+  ],
+  "check": {
+    "kind": "forbid",
+    "paths": [
+      ".github/workflows/*.yml",
+      ".github/workflows/*.yaml",
+      "**/*.sh",
+      "**/*.bash",
+      "**/*.js",
+      "**/*.mjs",
+      "**/*.cjs",
+      "**/*.ts",
+      "**/*.mts",
+      "**/*.cts",
+      "**/*.tsx",
+      "**/*.jsx",
+      "**/*.py"
+    ],
+    "pattern": "https://[^\\s/:@'\"]+:(?:\\$\\{\\{\\s*[\\w.]+\\s*\\}\\}|\\$\\{\\w+\\}|\\$\\w+|\\{\\w+\\})@",
+    "match": "regex"
+  }
+}
