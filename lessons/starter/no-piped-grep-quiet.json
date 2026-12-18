@@ -1,0 +1,22 @@
+{
+  "format": "darz-lesson-0.2",
+  "id": "no-piped-grep-quiet",
+  "statement": "Avoid piping into grep -q in shell scripts: with pipefail, an upstream SIGPIPE can make a found match appear to fail, and a negated check can then pass a regression.",
+  "owner": "@your-org/your-team",
+  "kind": "codebase_invariant",
+  "evidence": [
+    {
+      "kind": "url",
+      "ref": "https://www.barglabs.ai/writing/starter-lessons"
+    }
+  ],
+  "check": {
+    "kind": "forbid",
+    "paths": [
+      "**/*.sh",
+      "**/*.bash"
+    ],
+    "pattern": "\\|\\s*grep\\b[^|;&#]*\\s(?:-[A-Za-z]*q[A-Za-z]*|--quiet|--silent)\\b",
+    "match": "regex"
+  }
+}

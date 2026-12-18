@@ -1,0 +1,28 @@
+{
+  "format": "darz-lesson-0.2",
+  "id": "no-raw-line-separators-in-source",
+  "statement": "Avoid raw U+2028 and U+2029 characters in JavaScript and TypeScript source. An editor can insert them unintentionally; they break regex literals and can be hard to see in strings. Use an explicit escape instead.",
+  "owner": "@your-org/your-team",
+  "kind": "model_behaviour",
+  "evidence": [
+    {
+      "kind": "url",
+      "ref": "https://www.barglabs.ai/writing/starter-lessons"
+    }
+  ],
+  "check": {
+    "kind": "forbid",
+    "paths": [
+      "**/*.js",
+      "**/*.mjs",
+      "**/*.cjs",
+      "**/*.ts",
+      "**/*.mts",
+      "**/*.cts",
+      "**/*.tsx",
+      "**/*.jsx"
+    ],
+    "pattern": "[\\u2028\\u2029]",
+    "match": "regex"
+  }
+}

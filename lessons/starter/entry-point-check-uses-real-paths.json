@@ -1,0 +1,28 @@
+{
+  "format": "darz-lesson-0.2",
+  "id": "entry-point-check-uses-real-paths",
+  "statement": "For a Node entry-point check that compares process.argv[1] with import.meta.url, resolve symlinks on both sides. Some direct comparisons fail when a script is reached through a symlink, allowing it to do nothing and exit successfully.",
+  "owner": "@your-org/your-team",
+  "kind": "codebase_invariant",
+  "evidence": [
+    {
+      "kind": "url",
+      "ref": "https://www.barglabs.ai/writing/starter-lessons"
+    }
+  ],
+  "check": {
+    "kind": "forbid",
+    "paths": [
+      "**/*.js",
+      "**/*.mjs",
+      "**/*.cjs",
+      "**/*.ts",
+      "**/*.mts",
+      "**/*.cts",
+      "**/*.tsx",
+      "**/*.jsx"
+    ],
+    "pattern": "^(?!.*realpath).*(?:process\\.argv\\[1\\].*===.*import\\.meta\\.url|import\\.meta\\.url.*===.*process\\.argv\\[1\\])",
+    "match": "regex"
+  }
+}

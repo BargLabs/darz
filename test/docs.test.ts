@@ -125,7 +125,7 @@ describe("CI", () => {
     expect([...jobs.matchAll(/^ {2}[a-z][\w-]*:$/gm)].map((m) => m[0].trim())).toEqual(["test:", "windows:"]);
   });
 
-  // darz-dev#112: darz attest against the published Cejel, installed globally with npm on
+  // darz attest against the published Cejel, installed globally with npm on
   // Windows, where PATH holds npm's cejel.cmd shim.
   it("runs the cejel tests on Windows against a global npm install of Cejel", () => {
     const windows = ci.slice(ci.indexOf("\n  windows:\n"));

@@ -1,0 +1,30 @@
+{
+  "format": "darz-lesson-0.2",
+  "id": "no-conditional-expect",
+  "statement": "Avoid conditional assertions on the value being checked: if the value disappears, the assertion can be skipped and the test can pass. Assert that the value exists before checking it.",
+  "owner": "@your-org/your-team",
+  "kind": "codebase_invariant",
+  "evidence": [
+    {
+      "kind": "url",
+      "ref": "https://www.barglabs.ai/writing/starter-lessons"
+    }
+  ],
+  "check": {
+    "kind": "forbid",
+    "paths": [
+      "**/*.test.ts",
+      "**/*.test.tsx",
+      "**/*.test.js",
+      "**/*.test.jsx",
+      "**/*.test.mjs",
+      "**/*.spec.ts",
+      "**/*.spec.tsx",
+      "**/*.spec.js",
+      "**/*.spec.jsx",
+      "**/*.spec.mjs"
+    ],
+    "pattern": "\\bif\\s*\\([^)]*\\)\\s*\\{?\\s*expect\\(",
+    "match": "regex"
+  }
+}

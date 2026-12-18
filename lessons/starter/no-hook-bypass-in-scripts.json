@@ -1,0 +1,27 @@
+{
+  "format": "darz-lesson-0.2",
+  "id": "no-hook-bypass-in-scripts",
+  "statement": "Avoid running git with --no-verify in scripts, workflows and package scripts: the flag bypasses hooks and the checks they run.",
+  "owner": "@your-org/your-team",
+  "kind": "model_behaviour",
+  "evidence": [
+    {
+      "kind": "url",
+      "ref": "https://www.barglabs.ai/writing/starter-lessons"
+    }
+  ],
+  "check": {
+    "kind": "forbid",
+    "paths": [
+      "**/*.sh",
+      "**/*.bash",
+      ".github/workflows/*.yml",
+      ".github/workflows/*.yaml",
+      "**/package.json",
+      "**/Makefile",
+      ".husky/*"
+    ],
+    "pattern": "\\bgit\\b.*\\s--no-verify\\b",
+    "match": "regex"
+  }
+}

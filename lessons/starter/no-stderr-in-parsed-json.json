@@ -1,0 +1,24 @@
+{
+  "format": "darz-lesson-0.2",
+  "id": "no-stderr-in-parsed-json",
+  "statement": "Keep stderr separate from output parsed as JSON: a successful command can emit warnings on stderr that make combined output invalid JSON.",
+  "owner": "@your-org/your-team",
+  "kind": "codebase_invariant",
+  "evidence": [
+    {
+      "kind": "url",
+      "ref": "https://www.barglabs.ai/writing/starter-lessons"
+    }
+  ],
+  "check": {
+    "kind": "forbid",
+    "paths": [
+      "**/*.sh",
+      "**/*.bash",
+      ".github/workflows/*.yml",
+      ".github/workflows/*.yaml"
+    ],
+    "pattern": "--json\\b[^|#;]*2>&1|2>&1\\s*\\|\\s*jq\\b",
+    "match": "regex"
+  }
+}

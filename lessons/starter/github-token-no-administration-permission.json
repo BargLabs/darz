@@ -1,0 +1,22 @@
+{
+  "format": "darz-lesson-0.2",
+  "id": "github-token-no-administration-permission",
+  "statement": "Do not request the administration permission on the built-in GitHub Actions token. A standalone administration key can reveal an invalid workflow permission, but the key can also occur outside permissions.",
+  "owner": "@your-org/your-team",
+  "kind": "codebase_invariant",
+  "evidence": [
+    {
+      "kind": "url",
+      "ref": "https://www.barglabs.ai/writing/starter-lessons"
+    }
+  ],
+  "check": {
+    "kind": "forbid",
+    "paths": [
+      ".github/workflows/*.yml",
+      ".github/workflows/*.yaml"
+    ],
+    "pattern": "^\\s*administration\\s*:\\s*(?:read|write|none)\\s*(?:#.*)?$",
+    "match": "regex"
+  }
+}
