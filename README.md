@@ -14,12 +14,10 @@ Darz reads a repository's settings and files and reports `pass`, `fail` or `unve
 Darz is three checks under one command, `darz`:
 
 - **The gate check, `darz gate`**, is what this package does today: it checks whether the repository's gate holds against coding agents, as described below.
-- **The claim check, `darz claim`**, is planned: it will compare a coding agent's completion report with the repository's record.
+- **The claim check, `darz claim`**, runs Dunstan's `dunstan check` with the same arguments and exits with its code. Dunstan compares a coding agent's completion report with the repository's record. Dunstan is a separate program under AGPL-3.0-only: Darz does not bundle or import it, so install it yourself (`npm install --global dunstan`). Without it, `darz claim` says so and exits `64`. [More below](#the-claim-check-darz-claim).
 - **The release certificate, `darz attest`**, runs Cejel's `cejel attest` with the same arguments and exits with its code. Cejel builds the release record from the gate record and the claim records and renders the certificate. Cejel is a separate program under AGPL-3.0-only: Darz does not bundle or import it, so install it yourself (`npm install --global @cejel/cejel`). Without it, `darz attest` says so and exits `64`.
 
-In this version, `darz claim` prints what it will do and exits `64`. It reads nothing and writes nothing.
-
-**Status: v0.7.0, early. GitHub only. Use the GitHub Action pinned to a release's full commit SHA, install the CLI from npm, or install from source.**
+**Status: v0.8.0, early. GitHub only. Use the GitHub Action pinned to a release's full commit SHA, install the CLI from npm, or install from source.**
 
 We ran the gate check on [482 public GitHub repositories](https://www.barglabs.ai/writing/darz-gate-scan). [Explore the results in the Hugging Face Space](https://huggingface.co/spaces/BargLabs/darz) or [download the anonymised dataset](https://huggingface.co/datasets/BargLabs/darz-gate-scan).
 
@@ -28,14 +26,14 @@ We ran the gate check on [482 public GitHub repositories](https://www.barglabs.a
 The package is `@barglabs/darz`; the command it installs is `darz`. You need Node 22 or later.
 
 ```sh
-npm install --global @barglabs/darz@0.7.0
+npm install --global @barglabs/darz@0.8.0
 darz --help
 ```
 
 Or run a pinned version without installing it:
 
 ```sh
-npx @barglabs/darz@0.7.0 --help
+npx @barglabs/darz@0.8.0 --help
 ```
 
 Each version is published from this repository's release workflow with npm provenance, which links the package to the commit and workflow run that built it. To verify it, run `npm audit signatures` in a project that installs `@barglabs/darz`.
@@ -333,7 +331,33 @@ The gate check signs nothing and holds no key. To sign the Statement, wrap `darz
 | `2` | No check failed, but at least one is unverifiable. Also when GitHub refused the repository read itself for rate limiting: every check is then unverifiable with reason `rate_limited`. |
 | `3` | The repository itself could not be read, for a reason other than rate limiting. |
 
-An unverifiable row never exits `0`. A usage error exits `64`, as does the planned `darz claim`, and so does `darz attest` when Cejel is not installed; an internal error exits `70`. Otherwise `darz attest` exits with `cejel attest`'s code.
+An unverifiable row never exits `0`. A usage error exits `64`, as does `darz claim` when Dunstan is not installed and `darz attest` when Cejel is not installed; an internal error exits `70`. Otherwise `darz claim` exits with `dunstan check`'s code (`0` pass, `1` fail, `2` unverifiable, `3` no record), and `darz attest` with `cejel attest`'s.
+
+## The claim check: `darz claim`
+
+`darz claim <arguments>` runs `dunstan check <arguments>`: the same arguments, unchanged, with no shell. Dunstan's claim check compares a coding agent's completion report with the repository's record. Run `dunstan check --help` for its arguments and options.
+
+Dunstan is a separate program under AGPL-3.0-only, published on npm as `dunstan`. Darz is Apache-2.0 and neither bundles nor imports it; install it yourself:
+
+```sh
+npm install --global dunstan
+darz claim --help
+```
+
+On Windows, npm puts a `dunstan.cmd` shim on PATH. Darz reads the script path from the shim and runs that script with Node, so no argument passes through `cmd.exe`.
+
+Token: `dunstan check` reads `GITHUB_TOKEN`. If `GITHUB_TOKEN` is set and not empty, Darz leaves it as it is. Otherwise Darz asks the gh CLI (`gh auth token --hostname github.com`) and, if gh is signed in, gives that token to `dunstan` as `GITHUB_TOKEN` in its environment only, never in its arguments, and prints it nowhere. `darz claim` has no `--token-env`.
+
+| Code | Meaning |
+|---|---|
+| `0` | `dunstan check`: pass. |
+| `1` | `dunstan check`: fail. |
+| `2` | `dunstan check`: unverifiable. |
+| `3` | `dunstan check`: no record. |
+| `64` | `darz claim` with no arguments, or Dunstan is not installed. |
+| `70` | `dunstan` was ended by a signal, or Darz could not run it. |
+
+`darz claim --help` prints Darz's usage and exits `0` without running Dunstan.
 
 ## Why "Darz"
 

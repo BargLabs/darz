@@ -42,9 +42,10 @@ jobs:
       - name: built CLI runs
         run: node dist/bin.js --version
 
-  # darz attest on Windows, against the published Cejel installed the way its users install it.
-  # A global npm install puts a cejel.cmd shim on PATH, which Node does not run without a shell
-  # A separate job keeps the required "test" check name unchanged.
+  # darz attest and darz claim on Windows, against the published Cejel and Dunstan installed the
+  # way their users install them. A global npm install puts a .cmd shim on PATH, which Node does
+  # not run without a shell. A separate job keeps the required "test" check name unchanged.
+  # requires keeps its name.
   windows:
     runs-on: windows-latest
     steps:
@@ -71,3 +72,27 @@ jobs:
         env:
           DARZ_REAL_CEJEL: "1"
         run: pnpm exec vitest run test/cejel-run.test.ts test/cejel-windows.test.ts
+      - name: install the published Dunstan globally with npm
+        run: npm install --global dunstan@0.1.29
+      - name: the dunstan on PATH is npm's dunstan.cmd shim
+        shell: cmd
+        run: where dunstan
+      - name: dunstan --version
+        shell: cmd
+        run: dunstan --version
+      - name: darz claim --help
+        run: node dist/bin.js claim --help
+      - name: darz claim reaches the real dunstan check and passes its exit code through
+        shell: bash
+        run: |
+          set +e
+          dunstan check --darz-no-such-option
+          want=$?
+          node dist/bin.js claim --darz-no-such-option
+          got=$?
+          echo "dunstan check exited $want; darz claim exited $got"
+          test "$want" -ne 0 && test "$got" -eq "$want"
+      - name: spawnDunstan against the real install
+        env:
+          DARZ_REAL_DUNSTAN: "1"
+        run: pnpm exec vitest run test/dunstan-run.test.ts test/dunstan-windows.test.ts
