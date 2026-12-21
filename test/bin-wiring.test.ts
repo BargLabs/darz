@@ -29,3 +29,13 @@ describe("the binary runs cejel attest as a separate program", () => {
     });
   }
 });
+
+describe("the binary runs dunstan check as a separate program", () => {
+  for (const file of ["src/bin.ts", "dist/bin.js"]) {
+    it(`${file} imports spawnDunstan and passes it to main as runDunstan, with the environment main gives`, () => {
+      const text = readFileSync(join(root, file), "utf8");
+      expect(text).toMatch(/import\s*\{\s*spawnDunstan\s*\}\s*from\s*"\.\/dunstan\.js"/);
+      expect(text).toMatch(/runDunstan:\s*\(args,\s*env\)\s*=>\s*spawnDunstan\(args,\s*env\)/);
+    });
+  }
+});

@@ -52,14 +52,29 @@ describe("README", () => {
     expect(readme).toMatch(/unverifiable/);
     expect(readme).toMatch(/administration/);
   });
-  it("names the three commands, gate and attest available and claim planned, and keeps the bare form", () => {
+  it("names the three commands, all available, and keeps the bare form", () => {
     expect(readme).toContain("Darz is three checks under one command");
     expect(readme).toMatch(/`darz gate`\*\*, is what this package does today/);
-    expect(readme).toMatch(/`darz claim`\*\*, is planned/);
+    expect(readme).toMatch(/`darz claim`\*\*, runs Dunstan's `dunstan check`/);
+    expect(readme).not.toMatch(/`darz claim`\*\*, is planned/);
+    expect(readme).not.toContain("In this version, `darz claim` prints what it will do");
     expect(readme).toMatch(/`darz attest`\*\*, runs Cejel's `cejel attest`/);
     expect(readme).toContain("AGPL-3.0-only");
     expect(readme).toContain("darz gate <owner>/<repo>");
     expect(readme).toMatch(/`darz <owner>\/<repo> \[options\]`, still works/);
+  });
+  it("gives darz claim a section: what it runs, the install, the token order and the exit codes", () => {
+    const start = readme.indexOf("## The claim check: `darz claim`");
+    expect(start).toBeGreaterThan(0);
+    const section = readme.slice(start, readme.indexOf("\n## ", start + 1));
+    expect(section).toContain("dunstan check");
+    expect(section).toContain("npm install --global dunstan");
+    expect(section).toContain("AGPL-3.0-only");
+    expect(section).toContain("dunstan check --help");
+    const order = ["`GITHUB_TOKEN`", "`gh auth token --hostname github.com`"].map((s) => section.indexOf(s));
+    expect(order.every((i) => i >= 0)).toBe(true);
+    expect(order[0]).toBeLessThan(order[1] as number);
+    for (const code of ["`0`", "`1`", "`2`", "`3`", "`64`", "`70`"]) expect(section).toContain(code);
   });
   it("gives the token order, the rate limit, and that Darz never uses a gh token's write scopes", () => {
     const token = readme.slice(readme.indexOf("### Token"), readme.indexOf("| Option | Meaning |"));
@@ -85,7 +100,7 @@ describe("package", () => {
     expect(pkg.version).toBe(TOOL_VERSION);
   });
   it("describes the three commands in one line and carries the attestation keyword", () => {
-    expect(pkg.description).toMatch(/^Three checks under one command: darz gate, .*available now; darz attest, which runs Cejel's cejel attest; darz claim, planned\.$/);
+    expect(pkg.description).toMatch(/^Three checks under one command: darz gate, .*available now; darz claim, which runs Dunstan's dunstan check; darz attest, which runs Cejel's cejel attest\.$/);
     expect(pkg.keywords).toContain("attestation");
   });
   it("every source and test file carries an Apache-2.0 SPDX header", () => {
@@ -134,6 +149,17 @@ describe("CI", () => {
     expect(windows).toMatch(/^ {10}DARZ_REAL_CEJEL: "1"$/m);
     expect(windows).toMatch(/run: pnpm exec vitest run test\/cejel-run\.test\.ts test\/cejel-windows\.test\.ts$/m);
     for (const m of windows.matchAll(/^\s*- uses: (\S+)/gm)) expect(m[1]).toMatch(/@[0-9a-f]{40}$/);
+  });
+
+  // darz claim against the published Dunstan, installed globally with npm on Windows, no stub.
+  it("runs darz claim on Windows against a global npm install of Dunstan 0.1.29", () => {
+    const windows = ci.slice(ci.indexOf("\n  windows:\n"));
+    expect(windows).toMatch(/^ {8}run: npm install --global dunstan@0\.1\.29$/m);
+    expect(windows).toMatch(/^ {8}run: dunstan --version$/m);
+    expect(windows).toMatch(/^ {8}run: node dist\/bin\.js claim --help$/m);
+    expect(windows).toMatch(/node dist\/bin\.js claim --darz-no-such-option/);
+    expect(windows).toMatch(/^ {10}DARZ_REAL_DUNSTAN: "1"$/m);
+    expect(windows).toMatch(/run: pnpm exec vitest run test\/dunstan-run\.test\.ts test\/dunstan-windows\.test\.ts$/m);
   });
 
   // A matrix would report its legs as "test (22)" and "test (24)",

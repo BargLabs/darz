@@ -4,6 +4,7 @@
 
 import { spawnCejel } from "./cejel.js";
 import { main } from "./cli.js";
+import { spawnDunstan } from "./dunstan.js";
 import { ghAuthToken } from "./gh-token.js";
 import { platformFetch } from "./github/platform-fetch.js";
 
@@ -14,6 +15,7 @@ main(process.argv.slice(2), {
   stderr: (s) => process.stderr.write(s),
   ghToken: (host) => ghAuthToken(host),
   runCejel: (args) => spawnCejel(args),
+  runDunstan: (args, env) => spawnDunstan(args, env),
 }).then(
   (code) => {
     process.exitCode = code;

@@ -251,6 +251,7 @@ async function run(
     fx?: ReturnType<typeof goodFixture>;
     gh?: (host: string) => Promise<string | undefined>;
     runCejel?: (args: string[]) => Promise<number | undefined>;
+    runDunstan?: (args: string[], env: Record<string, string | undefined>) => Promise<number | undefined>;
   } = {},
 ): Promise<Run> {
   const out = join(mkdtempSync(join(tmpdir(), "darz-test-")), "out");
@@ -269,6 +270,7 @@ async function run(
       return opts.gh ? opts.gh(host) : undefined;
     },
     ...(opts.runCejel ? { runCejel: opts.runCejel } : {}),
+    ...(opts.runDunstan ? { runDunstan: opts.runDunstan } : {}),
   });
   const files = existsSync(out) ? Object.fromEntries(readdirSync(out).map((n) => [n, readFileSync(join(out, n))])) : {};
   return { code, stdout, stderr, out, files, calls: f.calls as Run["calls"], ghHosts };
@@ -336,25 +338,119 @@ describe("darz gate", () => {
   });
 });
 
-describe("darz claim", () => {
-  it("prints one planned line, exits 64, reads nothing and writes nothing", async () => {
-    for (const extra of [[], [REPO], [REPO, "--agent", "coder-agent"], ["--help"]]) {
-      const r = await run((out) => ["claim", ...extra, "--out", out], { env: { GITHUB_TOKEN: SENTINEL } });
-      expect(r.code, extra.join(" ")).toBe(64);
+// The claim check is Dunstan's (AGPL-3.0-only). darz claim runs Dunstan's own command,
+// `dunstan check`, as a separate program: Darz neither bundles nor imports Dunstan.
+// test/dunstan-run.test.ts runs it against a stand-in `dunstan` on PATH.
+describe("darz claim runs dunstan check", () => {
+  const ARGS = [REPO, "--pr", "12", "--report", "a report & 100% \"done\" ^.json"];
+  type Seen = { args: string[]; env: Record<string, string | undefined> };
+  const recorder = (exit: number | undefined, seen: Seen[]) => async (args: string[], env: Record<string, string | undefined>) => {
+    seen.push({ args, env });
+    return exit;
+  };
+
+  for (const exit of [0, 1, 2, 3]) {
+    it(`passes its arguments to dunstan check unchanged and exits with dunstan's code ${exit}`, async () => {
+      const seen: Seen[] = [];
+      const r = await run(() => ["claim", ...ARGS], { env: { GITHUB_TOKEN: SENTINEL }, runDunstan: recorder(exit, seen) });
+      expect(seen.map((s) => s.args)).toEqual([["check", ...ARGS]]);
+      expect(r.code).toBe(exit);
       expect(r.stdout).toBe("");
-      const lines = r.stderr.split("\n");
-      expect(lines).toHaveLength(2);
-      expect(lines[1]).toBe("");
-      const line = lines[0] as string;
-      expect(line).toMatch(/^darz claim: /);
-      expect(line).toMatch(/claim check/);
-      expect(line).toMatch(/not in this version/);
-      expect(line).toMatch(/README/);
-      expect(line).not.toMatch(/\d/);
+      expect(r.stderr).toBe("");
       expect(r.calls).toEqual([]);
-      expect(r.ghHosts).toEqual([]);
+    });
+  }
+
+  it("passes a run ended by a signal on as 70", async () => {
+    const r = await run(() => ["claim", ...ARGS], { runDunstan: async () => 70 });
+    expect(r.code).toBe(70);
+  });
+
+  it("when dunstan is not installed, says how to get it, exits 64 and writes nothing", async () => {
+    for (const runDunstan of [async () => undefined, undefined]) {
+      const r = await run((out) => ["claim", ...ARGS, "--out", out], runDunstan ? { runDunstan } : {});
+      expect(r.code).toBe(64);
+      expect(r.stdout).toBe("");
+      expect(r.stderr).toMatch(/^darz claim: /);
+      expect(r.stderr).toContain("dunstan check");
+      expect(r.stderr).toContain("npm install --global dunstan");
+      expect(r.stderr).toContain("AGPL-3.0-only");
+      expect(r.stderr.split("\n")).toHaveLength(2);
+      expect(r.calls).toEqual([]);
       expect(existsSync(r.out)).toBe(false);
     }
+  });
+
+  for (const flag of ["--help", "-h"]) {
+    it(`darz claim ${flag} prints its usage, exits 0 and does not run dunstan`, async () => {
+      let ran = false;
+      const r = await run(() => ["claim", flag], { runDunstan: async () => ((ran = true), 0) });
+      expect(r.code).toBe(0);
+      expect(ran).toBe(false);
+      expect(r.stdout).toMatch(/^Usage: darz claim /);
+      expect(r.stdout).toContain("dunstan check");
+      expect(r.stdout).toContain("dunstan check --help");
+      expect(r.stdout).toContain("npm install --global dunstan");
+      expect(r.stdout).toContain("AGPL-3.0-only");
+      expect(r.stderr).toBe("");
+      expect(r.ghHosts).toEqual([]);
+    });
+  }
+
+  it("darz claim with no arguments prints its usage to stderr, exits 64 and does not run dunstan", async () => {
+    let ran = false;
+    const r = await run(() => ["claim"], { runDunstan: async () => ((ran = true), 0) });
+    expect(r.code).toBe(64);
+    expect(ran).toBe(false);
+    expect(r.stdout).toBe("");
+    expect(r.stderr).toMatch(/Usage: darz claim /);
+    expect(r.ghHosts).toEqual([]);
+  });
+
+  // dunstan check reads GITHUB_TOKEN. Darz finds a token in the order darz gate does
+  // (GITHUB_TOKEN, then the gh CLI's sign-in) and hands it over in the environment only.
+  it("with GITHUB_TOKEN set, passes the environment as it is and does not ask gh", async () => {
+    const seen: Seen[] = [];
+    const r = await run(() => ["claim", ...ARGS], {
+      env: { GITHUB_TOKEN: SENTINEL, OTHER: "kept" },
+      gh: async () => "gho_from_gh_should_not_be_used",
+      runDunstan: recorder(0, seen),
+    });
+    expect(r.code).toBe(0);
+    expect(r.ghHosts).toEqual([]);
+    expect(seen[0]?.env).toEqual({ GITHUB_TOKEN: SENTINEL, OTHER: "kept" });
+  });
+
+  for (const env of [{}, { GITHUB_TOKEN: "" }] as Record<string, string>[]) {
+    it(`with GITHUB_TOKEN ${"GITHUB_TOKEN" in env ? "empty" : "unset"}, hands the gh sign-in token to dunstan in its environment only`, async () => {
+      const seen: Seen[] = [];
+      const r = await run(() => ["claim", ...ARGS], {
+        env: { ...env, OTHER: "kept" },
+        gh: async () => `${SENTINEL}\n`,
+        runDunstan: recorder(1, seen),
+      });
+      expect(r.code).toBe(1);
+      expect(r.ghHosts).toEqual(["github.com"]);
+      expect(seen).toHaveLength(1);
+      expect(seen[0]?.env).toEqual({ OTHER: "kept", GITHUB_TOKEN: SENTINEL });
+      for (const a of seen[0]?.args ?? []) expect(a).not.toContain(SENTINEL);
+      expect(r.stdout).not.toContain(SENTINEL);
+      expect(r.stderr).not.toContain(SENTINEL);
+    });
+  }
+
+  it("with no token anywhere, runs dunstan with the environment as it is", async () => {
+    const seen: Seen[] = [];
+    const r = await run(() => ["claim", ...ARGS], { env: { OTHER: "kept" }, runDunstan: recorder(3, seen) });
+    expect(r.code).toBe(3);
+    expect(r.ghHosts).toEqual(["github.com"]);
+    expect(seen[0]?.env).toEqual({ OTHER: "kept" });
+  });
+
+  it("the not-installed line never carries the token", async () => {
+    const r = await run(() => ["claim", ...ARGS], { gh: async () => SENTINEL, runDunstan: async () => undefined });
+    expect(r.code).toBe(64);
+    expect(r.stderr).not.toContain(SENTINEL);
   });
 });
 
@@ -417,11 +513,12 @@ describe("darz attest runs cejel attest", () => {
 });
 
 describe("help", () => {
-  it("darz --help lists gate and attest as available and claim as planned, then points to darz gate --help", async () => {
+  it("darz --help lists gate, claim and attest as available, then points to darz gate --help", async () => {
     const r = await run(() => ["--help"]);
     expect(r.code).toBe(0);
     expect(r.stdout).toMatch(/^\s+gate\s.*$/m);
-    expect(r.stdout).toMatch(/^\s+claim\s.*planned.*$/m);
+    expect(r.stdout).toMatch(/^\s+claim\s.*dunstan check.*$/m);
+    expect(r.stdout).not.toContain("planned");
     expect(r.stdout).toMatch(/^\s+attest\s.*cejel attest.*$/m);
     expect(r.stdout).not.toMatch(/^\s+attest\s.*planned.*$/m);
     expect(r.stdout).not.toMatch(/^\s+gate\s.*planned.*$/m);
@@ -432,7 +529,7 @@ describe("help", () => {
   it("darz with no arguments is still a usage error, and shows the same commands", async () => {
     const r = await run(() => []);
     expect(r.code).toBe(64);
-    expect(r.stderr).toMatch(/^\s+claim\s.*planned.*$/m);
+    expect(r.stderr).toMatch(/^\s+claim\s.*dunstan check.*$/m);
     expect(r.stderr).toContain("darz gate --help");
   });
 

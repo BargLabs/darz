@@ -32,6 +32,12 @@ export interface CliIo {
    * imports Cejel (AGPL-3.0-only).
    */
   runCejel?: (args: string[]) => Promise<number | undefined>;
+  /**
+   * Runs Dunstan's `dunstan` program with these arguments and this whole environment, and
+   * resolves to its exit code, or to undefined when it is not installed. bin.ts wires the real
+   * one (src/dunstan.ts). Darz never imports Dunstan (AGPL-3.0-only).
+   */
+  runDunstan?: (args: string[], env: Record<string, string | undefined>) => Promise<number | undefined>;
 }
 
 export const HELP = `Usage: darz <command> [options]
@@ -41,8 +47,8 @@ Darz is three checks under one command.
 Commands:
   gate     the gate check: whether a repository's gate holds against AI coding
            agents, read from its settings and files (GET requests only)
-  claim    planned: the claim check, which will compare a coding agent's
-           completion report with the repository's record
+  claim    the claim check: runs Dunstan's dunstan check, a separate program
+           you install yourself (dunstan, AGPL-3.0-only)
   attest   the release certificate: runs Cejel's cejel attest, a separate
            program you install yourself (@cejel/cejel, AGPL-3.0-only)
 
@@ -54,8 +60,23 @@ darz <owner>/<repo>, with no command, runs the gate check, as before.
 Run darz gate --help for the gate check's options.
 `;
 
-const PLANNED_CLAIM =
-  "darz claim: the claim check, which will compare a coding agent's completion report with the repository's record, is not in this version; the README has more.\n";
+export const CLAIM_USAGE = `Usage: darz claim <arguments for dunstan check>
+
+darz claim runs Dunstan's claim check, dunstan check, with the same arguments,
+and exits with its code: 0 pass, 1 fail, 2 unverifiable, 3 no record.
+dunstan check compares a coding agent's completion report with the
+repository's record. Run dunstan check --help for its options.
+
+Token: dunstan check reads GITHUB_TOKEN. When it is unset or empty, darz
+passes the gh CLI's sign-in (gh auth token) to dunstan as GITHUB_TOKEN, in its
+environment only.
+
+Dunstan is a separate program under AGPL-3.0-only. Darz does not bundle it:
+install it yourself with npm install --global dunstan
+`;
+
+const DUNSTAN_NOT_INSTALLED =
+  "darz claim: runs Dunstan's dunstan check, which is not installed. Dunstan is a separate program (AGPL-3.0-only); install it with npm install --global dunstan, then run darz claim again.\n";
 
 export const ATTEST_USAGE = `Usage: darz attest <owner>/<repo> --release <tag|sha> --gate <file> --out <dir> [options]
 
@@ -294,6 +315,51 @@ function rateLimitLines(a: Assessment): string[] {
   ];
 }
 
+/**
+ * The environment `dunstan check` runs with: Darz's own, and, when GITHUB_TOKEN is unset or
+ * empty, the gh CLI's sign-in for github.com as GITHUB_TOKEN (the order darz gate uses with no
+ * --token-env). The token goes in the environment only, never in an argument.
+ */
+async function claimEnv(io: CliIo): Promise<{ env: Record<string, string | undefined>; token: string | undefined }> {
+  const set = nonEmpty(io.env.GITHUB_TOKEN);
+  if (set) return { env: io.env, token: set };
+  if (!io.ghToken) return { env: io.env, token: undefined };
+  let g: string | undefined;
+  try {
+    g = (await io.ghToken(ghHost(DEFAULT_API_URL)))?.trim();
+  } catch {
+    g = undefined;
+  }
+  if (!g || /\s/.test(g)) return { env: io.env, token: undefined };
+  // Windows reads environment names without regard to case: drop an empty github_token so the
+  // child cannot see it in place of this one.
+  const env = Object.fromEntries(Object.entries(io.env).filter(([k]) => k.toUpperCase() !== "GITHUB_TOKEN"));
+  return { env: { ...env, GITHUB_TOKEN: g }, token: g };
+}
+
+/** darz claim: runs Dunstan's `dunstan check` with the same arguments and exits with its code. */
+async function claim(rest: string[], io: CliIo): Promise<number> {
+  if (rest.includes("--help") || rest.includes("-h")) {
+    io.stdout(CLAIM_USAGE);
+    return 0;
+  }
+  if (rest.length === 0) {
+    io.stderr(`darz claim: give the arguments for dunstan check\n\n${CLAIM_USAGE}`);
+    return EXIT.usage;
+  }
+  const { env, token } = await claimEnv(io);
+  const code = io.runDunstan ? await io.runDunstan(["check", ...rest], env) : undefined;
+  if (code === undefined) {
+    if (token && DUNSTAN_NOT_INSTALLED.includes(token)) {
+      io.stderr("darz: internal error: an output would have contained the token; stopped\n");
+      return EXIT.internal;
+    }
+    io.stderr(DUNSTAN_NOT_INSTALLED);
+    return EXIT.usage;
+  }
+  return code;
+}
+
 export async function main(argv: string[], io: CliIo): Promise<number> {
   let token: string | undefined;
   const guard = (s: string): string => {
@@ -306,10 +372,7 @@ export async function main(argv: string[], io: CliIo): Promise<number> {
   // A command, if any, is the first argument. With none, the arguments are the
   // gate check's, so `darz <owner>/<repo>` runs exactly what `darz gate` runs.
   const command = argv[0];
-  if (command === "claim") {
-    io.stderr(PLANNED_CLAIM);
-    return EXIT.usage;
-  }
+  if (command === "claim") return claim(argv.slice(1), io);
   if (command === "attest") {
     const rest = argv.slice(1);
     if (rest.includes("--help") || rest.includes("-h")) {
