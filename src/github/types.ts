@@ -17,6 +17,12 @@ export interface BranchData {
   name?: string;
   commit?: { sha?: string };
   protected?: boolean;
+  /**
+   * Served without administration: read. Not described in GitHub's
+   * documentation; observed false on rulesets-only branches and true on
+   * branches with classic protection.
+   */
+  protection?: { enabled?: unknown };
 }
 
 export interface TreeEntry {

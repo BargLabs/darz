@@ -18,12 +18,16 @@ import {
   NOT_FOUND,
   OWNER,
   REPO,
+  SERVER_ERROR,
+  SHA,
+  classicProtection,
   fixtureFetch,
   goodFixture,
   ok,
   pullRequestRule,
   statusChecksRule,
 } from "./fixtures/github.js";
+import type { FakeResponse } from "./helpers/fake-fetch.js";
 import { recordErrors } from "./helpers/schemas.js";
 
 function repoWith(admin: boolean, scopes: string | null) {
@@ -100,5 +104,178 @@ describe("classic protection absence is proven only by the token's own scopes", 
     expect(recordErrors(rec)).toEqual([]);
     expect(rec.classicProtection).toEqual({ state: "absent", basis: "admin_token_with_repo_scope" });
     expect(row(a, "agents_cannot_bypass")?.read).toContain(`GET /repos/${REPO}/branches/main/protection`);
+  });
+});
+
+// GET /branches/{branch} reports protection.enabled without administration:
+// read. Seen false on rulesets-only repositories and true on classic ones, also
+// for an App token that got 403 on the protection endpoint. It
+// is observed, not documented, so it decides checks 1, 2, 3 and 5 only, only
+// when the rules were read and are not empty, and never check 4.
+
+const OFF_LINE =
+  "Classic branch protection could not be read; GitHub's branch response reports it as off, so this row is decided from the rulesets.";
+const BRANCH_EP = `GET /repos/${REPO}/branches/main`;
+const PROTECTION_EP = `GET /repos/${REPO}/branches/main/protection`;
+const DECIDED = ["gate_files_owned", "human_review_required", "writer_not_approver", "required_checks_fail_closed"];
+const ALL = [...DECIDED, "agents_cannot_bypass"];
+const OMIT = Symbol("omit");
+
+function branchWith(protection: unknown): FakeResponse {
+  const body: Record<string, unknown> = { name: "main", commit: { sha: SHA }, protected: true };
+  if (protection !== OMIT) body.protection = protection;
+  return ok(body);
+}
+
+const WEAK_PR_PARAMS = {
+  required_approving_review_count: 0,
+  dismiss_stale_reviews_on_push: false,
+  require_code_owner_review: false,
+  require_last_push_approval: false,
+  required_review_thread_resolution: false,
+};
+
+/** Rulesets only, as on a real repository: deletion and force-push blocked, a weak pull request rule, "test" pinned to GitHub Actions. */
+function darzDevRules(): unknown[][] {
+  return [
+    [
+      { type: "deletion", ruleset_source_type: "Repository", ruleset_source: REPO, ruleset_id: 42 },
+      { type: "non_fast_forward", ruleset_source_type: "Repository", ruleset_source: REPO, ruleset_id: 42 },
+      pullRequestRule(WEAK_PR_PARAMS),
+      statusChecksRule(["test"]),
+    ],
+  ];
+}
+
+/** The App token: no scopes header, no admin, 403 on classic protection. */
+function appToken(protection: unknown = { enabled: false }, rules: Fixture["rules"] = darzDevRules()): Fixture {
+  const fx = goodFixture();
+  fx.repo = repoWith(false, null);
+  fx.classic = FORBIDDEN;
+  fx.branch = branchWith(protection);
+  fx.rules = rules;
+  return fx;
+}
+
+/** An admin user's classic token with the repo scope: a 404 proves there is no classic protection. */
+function adminToken(protection: unknown = { enabled: false }, rules: Fixture["rules"] = darzDevRules()): Fixture {
+  const fx = appToken(protection, rules);
+  fx.repo = repoWith(true, "repo");
+  fx.classic = NOT_FOUND;
+  return fx;
+}
+
+const verdict = (a: Assessment, id: string) => {
+  const r = row(a, id);
+  return { status: r?.status, reasons: r?.reasons.map((x) => x.code) };
+};
+
+describe("classic protection off by the branch response: checks 1, 2, 3 and 5 are decided from the rulesets", () => {
+  it("App token, 403, enabled false, rulesets only: checks 1, 2, 3 and 5 as with an admin token; check 4 stays unverifiable", async () => {
+    const app = await run(appToken());
+    const admin = await run(adminToken());
+    expect(ALL.map((id) => verdict(admin, id).status)).toEqual(["fail", "fail", "fail", "fail", "pass"]);
+    for (const id of DECIDED) {
+      expect(verdict(app, id), id).toEqual(verdict(admin, id));
+      expect(row(app, id)?.context, id).toContain(OFF_LINE);
+      expect(row(app, id)?.read, id).toContain(BRANCH_EP);
+      expect(row(app, id)?.reasons.map((x) => x.code), id).not.toContain("classic_protection_unreadable");
+    }
+    expect(verdict(app, "agents_cannot_bypass")).toEqual({ status: "unverifiable", reasons: ["classic_protection_unreadable"] });
+    expect(row(app, "agents_cannot_bypass")?.context).not.toContain(OFF_LINE);
+  });
+
+  it("with an admin token the protection 404 decides, and no row carries the line", async () => {
+    const admin = await run(adminToken());
+    expect(admin.classicProtection).toEqual({ state: "absent", basis: "admin_token_with_repo_scope" });
+    for (const id of ALL) expect(row(admin, id)?.context, id).not.toContain(OFF_LINE);
+  });
+
+  it("a ruleset that satisfies checks 1 to 3: they pass, and check 5 with them", async () => {
+    const a = await run(appToken({ enabled: false }, [[pullRequestRule(GOOD_PR_PARAMS), statusChecksRule(["test"])]]));
+    for (const id of DECIDED) expect(verdict(a, id), id).toEqual({ status: "pass", reasons: [] });
+    expect(verdict(a, "agents_cannot_bypass")).toEqual({ status: "unverifiable", reasons: ["classic_protection_unreadable"] });
+  });
+
+  it("a 404 with no scopes header (App and fine-grained tokens) is the same as a 403", async () => {
+    const fx = appToken();
+    fx.classic = NOT_FOUND;
+    fx.repo = repoWith(true, null);
+    const a = await run(fx);
+    const forbidden = await run(appToken());
+    for (const id of ALL) expect(verdict(a, id), id).toEqual(verdict(forbidden, id));
+    for (const id of DECIDED) expect(row(a, id)?.context, id).toContain(OFF_LINE);
+  });
+
+  const today = async (fx: Fixture) => run(fx);
+
+  it.each([
+    ["enabled true", { enabled: true }],
+    ["enabled missing", {}],
+    ["enabled null", { enabled: null }],
+    ['enabled "false"', { enabled: "false" }],
+    ["enabled 0", { enabled: 0 }],
+    ["protection null", null],
+  ])("%s: as today", async (_label, protection) => {
+    const a = await run(appToken(protection));
+    const before = await today(appToken(OMIT));
+    for (const id of ALL) {
+      expect(row(a, id), id).toEqual(row(before, id));
+      expect(row(a, id)?.context, id).not.toContain(OFF_LINE);
+    }
+    for (const id of ALL) expect(row(before, id)?.reasons.map((x) => x.code), id).toContain("classic_protection_unreadable");
+  });
+
+  it("protection missing from the branch response: unverifiable, as today", async () => {
+    const a = await run(appToken(OMIT));
+    for (const id of ALL) {
+      expect(row(a, id)?.status, id).toBe("unverifiable");
+      expect(row(a, id)?.reasons.map((x) => x.code), id).toContain("classic_protection_unreadable");
+      expect(row(a, id)?.context, id).not.toContain(OFF_LINE);
+    }
+  });
+
+  it("enabled false with no rules: as today (a protected branch with no rules must have classic protection)", async () => {
+    const a = await run(appToken({ enabled: false }, [[]]));
+    const before = await today(appToken(OMIT, [[]]));
+    for (const id of ALL) {
+      expect(row(a, id), id).toEqual(row(before, id));
+      expect(row(a, id)?.context, id).not.toContain(OFF_LINE);
+    }
+    expect(verdict(a, "human_review_required")).toEqual({ status: "unverifiable", reasons: ["classic_protection_unreadable"] });
+  });
+
+  it("enabled false with unreadable rules: as today", async () => {
+    const a = await run(appToken({ enabled: false }, SERVER_ERROR));
+    const before = await today(appToken(OMIT, SERVER_ERROR));
+    for (const id of ALL) {
+      expect(row(a, id), id).toEqual(row(before, id));
+      expect(row(a, id)?.context, id).not.toContain(OFF_LINE);
+    }
+    expect(row(a, "human_review_required")?.reasons.map((x) => x.code)).toContain("classic_protection_unreadable");
+  });
+
+  it("classic protection read while the branch says enabled false: the protection read wins", async () => {
+    const fx = appToken();
+    fx.classic = classicProtection({ reviews: {}, contexts: ["test"] });
+    const before = appToken(OMIT);
+    before.classic = fx.classic;
+    const a = await run(fx);
+    const b = await run(before);
+    expect(a.classicProtection).toEqual({ state: "present", basis: "read" });
+    for (const id of ALL) {
+      expect(row(a, id), id).toEqual(row(b, id));
+      expect(row(a, id)?.context, id).not.toContain(OFF_LINE);
+    }
+    expect(verdict(a, "human_review_required")).toEqual({ status: "pass", reasons: [] });
+    expect(row(a, "human_review_required")?.read).toContain(PROTECTION_EP);
+  });
+
+  it("the record keeps classicProtection unreadable, and validates against record-0.3", async () => {
+    const a = await run(appToken());
+    expect(a.classicProtection).toEqual({ state: "unreadable", basis: "not_permitted_or_error" });
+    const rec = JSON.parse(serializeRecord(buildRecord(a, { agents: ["coder-agent"], agentApps: [], gates: [], merges: 50 })).bytes.toString("utf8"));
+    expect(recordErrors(rec)).toEqual([]);
+    expect(rec.classicProtection).toEqual({ state: "unreadable", basis: "not_permitted_or_error" });
   });
 });

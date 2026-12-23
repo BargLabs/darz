@@ -206,6 +206,9 @@ export async function assess(o: AssessOptions): Promise<Assessment> {
     rateLimited: new Set(refused.map((e) => e.endpoint)),
   });
 
+  // The protection itself, as read. When the branch response reports classic
+  // protection off (snap.classicOffByBranch), this stays unreadable: record-0.3
+  // closes the basis list, so the rows it decided say so in a context line.
   const c = snap.classic;
   const classicProtection: Assessment["classicProtection"] = !c
     ? { state: "not_read", basis: "not_read" }

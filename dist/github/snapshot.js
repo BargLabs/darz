@@ -92,6 +92,7 @@ export async function readSnapshot(client, o) {
         codeownersErrors: null,
         rules: null,
         classic: null,
+        classicOffByBranch: null,
         rulesets: new Map(),
         collaborators: null,
         merges: { requested: o.merges, pulls: null, merged: [], pageCap: mergePageCap(o.merges) },
@@ -147,7 +148,36 @@ export async function readSnapshot(client, o) {
         (snap.rules.data ?? []).length === 0) {
         snap.classic = { state: "unreadable", endpoint: snap.classic.endpoint };
     }
+    snap.classicOffByBranch = classicOffByBranch(snap, ep(`${R}/branches/${B}`));
     return snap;
+}
+/**
+ * GitHub's branch response carries `protection.enabled`, readable without
+ * administration: read. It is observed, not documented (false on
+ * rulesets-only branches, true with classic protection, also for an App token
+ * refused the protection endpoint), so it is weaker than reading the
+ * protection itself and counts only when every one of these holds:
+ * - the protection endpoint was not read and absence was not proved;
+ * - the branch was read, with `protected` exactly true;
+ * - `protection.enabled` is exactly the boolean false;
+ * - the effective rules were read and are not empty (a protected branch with
+ *   no rules must have classic protection, so the answers would contradict).
+ * Anything else returns null, and classic protection stays unreadable.
+ */
+export function classicOffByBranch(snap, branchEndpoint) {
+    if (snap.classic?.state !== "unreadable")
+        return null;
+    if (snap.branch?.state !== "read")
+        return null;
+    const data = snap.branch.data;
+    if (!data || data.protected !== true)
+        return null;
+    const prot = data.protection;
+    if (typeof prot !== "object" || prot === null || prot.enabled !== false)
+        return null;
+    if (snap.rules?.state !== "read" || (snap.rules.data ?? []).length === 0)
+        return null;
+    return branchEndpoint;
 }
 async function readTree(client, R, sha, snap) {
     snap.tree = await client.get(`${R}/git/trees/${sha}?recursive=1`, "content");
