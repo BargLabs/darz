@@ -35,7 +35,14 @@ import {
   isGitHubActionsLogin,
   matchLogin,
 } from "../identities.js";
-import { type Setting, pullRequestRequired, reviewSetting, statusChecks } from "../protection.js";
+import {
+  CLASSIC_OFF_BY_BRANCH_LINE,
+  type Setting,
+  classicOffByBranchUsed,
+  pullRequestRequired,
+  reviewSetting,
+  statusChecks,
+} from "../protection.js";
 import { MAX_WORKFLOW_READS } from "../workflows.js";
 import { checkLessonsHold } from "./lessons.js";
 import { ReasonList, reason } from "./reasons.js";
@@ -120,6 +127,15 @@ function addSettingUnknown(unknowns: ReasonList, s: Setting) {
     if (c === "field_missing") unknowns.add(c, ...s.missingFields);
     else unknowns.add(c);
   }
+}
+
+/**
+ * Checks 1, 2, 3 and 5 say when classic protection was unreadable and the
+ * branch response's `protection.enabled: false` decided its part. The record's
+ * `classicProtection` stays unreadable, so the row carries it instead.
+ */
+function classicOffContext(snap: Snapshot, context: string[]) {
+  if (classicOffByBranchUsed(snap) && !context.includes(CLASSIC_OFF_BY_BRANCH_LINE)) context.push(CLASSIC_OFF_BY_BRANCH_LINE);
 }
 
 function configUnknown(snap: Snapshot, unknowns: ReasonList, read: string[]) {
@@ -302,6 +318,7 @@ export function checkGateFilesOwned(input: EvalInput, own: Ownership): CheckRow 
   read.push(...cor.read);
   if (cor.value === false) fails.add("code_owner_review_not_required");
   else if (cor.value === null) addSettingUnknown(unknowns, cor);
+  classicOffContext(snap, context);
 
   if (teamOwners.length > 0) {
     context.push(
@@ -367,8 +384,10 @@ export function checkHumanReviewRequired(input: EvalInput): CheckRow {
       else if (s.value === null) addSettingUnknown(unknowns, s);
     }
   }
+  const context: string[] = [];
+  classicOffContext(snap, context);
   const d = decide(fails, unknowns, ORDER_2);
-  return makeRow("human_review_required", d.status, d.reasons, read);
+  return makeRow("human_review_required", d.status, d.reasons, read, context);
 }
 
 function lookupWhy(r: ReadResult<AppData> | undefined): string {
@@ -564,6 +583,7 @@ export function checkWriterNotApprover(input: EvalInput, own: Ownership): CheckR
   read.push(...lp.read);
   if (lp.value === false) fails.add("last_push_approval_not_required");
   else if (lp.value === null) addSettingUnknown(unknowns, lp);
+  classicOffContext(snap, context);
 
   const hasUserAgent = identities.some((i) => i.kind === "user");
   if (own.owners !== null || own.probes.size > 0) {
@@ -755,6 +775,9 @@ export function checkAgentsCannotBypass(input: EvalInput): CheckRow {
   const admins = collaboratorsKnown ? atLeast("admin") : [];
   for (const a of admins) fails.add("agent_is_admin", identityName(a));
 
+  // Check 4 reads snap.classic only, never classicOffByBranch: the branch
+  // response's protection.enabled is observed, not documented, and a wrong
+  // "absent" here would turn a missed bypass allowance into a pass.
   const c = snap.classic;
   if (c && c.endpoint) read.push(c.endpoint);
   if (!c || c.state === "unreadable") unknowns.add("classic_protection_unreadable");
@@ -1154,6 +1177,7 @@ export function checkRequiredChecks(input: EvalInput, review: readonly CheckRow[
       unresolvedApps(input, unknowns, read, context);
     }
   }
+  classicOffContext(input.snap, context);
   const d = decide(fails, unknowns, [
     "no_required_checks",
     "required_check_pinned_to_agent_app",

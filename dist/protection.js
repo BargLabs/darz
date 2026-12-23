@@ -50,7 +50,16 @@ function fieldValue(key, obj, field) {
         return typeof v === "number" ? v >= 1 : null;
     return typeof v === "boolean" ? v : null;
 }
-/** Classic protection's part in a setting. */
+/**
+ * The context line on each row of checks 1, 2, 3 and 5 decided with classic
+ * protection unreadable but reported off by the branch response.
+ */
+export const CLASSIC_OFF_BY_BRANCH_LINE = "Classic branch protection could not be read; GitHub's branch response reports it as off, so this row is decided from the rulesets.";
+/**
+ * Classic protection's part in a setting (checks 1, 2, 3 and 5; check 4 reads
+ * `snap.classic` itself). Unreadable classic protection that the branch
+ * response reports as off counts as absent, read from the branch endpoint.
+ */
 function classicPart(snap) {
     const c = snap.classic;
     if (!c)
@@ -59,7 +68,13 @@ function classicPart(snap) {
         return { state: "present", read: c.endpoint };
     if (c.state === "absent")
         return c.endpoint ? { state: "absent", read: c.endpoint } : { state: "absent" };
+    if (snap.classicOffByBranch !== null)
+        return { state: "absent", read: snap.classicOffByBranch };
     return { state: "unreadable", read: c.endpoint };
+}
+/** Whether rows that use classic protection's part were decided by the branch response. */
+export function classicOffByBranchUsed(snap) {
+    return snap.classic?.state === "unreadable" && snap.classicOffByBranch !== null;
 }
 export function reviewSetting(snap, key) {
     const parts = [];

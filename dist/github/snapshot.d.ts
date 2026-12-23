@@ -133,6 +133,12 @@ export interface Snapshot {
     }> | null;
     rules: ReadResult<Rule[]> | null;
     classic: ClassicState | null;
+    /**
+     * The branch endpoint, when classic protection is unreadable and GitHub's
+     * branch response reports it as off (see {@link classicOffByBranch}); else
+     * null. Checks 1, 2, 3 and 5 use it; check 4 and the record do not.
+     */
+    classicOffByBranch: string | null;
     rulesets: Map<number, ReadResult<RulesetData>>;
     collaborators: ReadResult<CollaboratorData[]> | null;
     merges: {
@@ -156,6 +162,20 @@ export interface ReadOptions {
 }
 /** Read everything the checks need, except what depends on agent identities. */
 export declare function readSnapshot(client: GitHubClient, o: ReadOptions): Promise<Snapshot>;
+/**
+ * GitHub's branch response carries `protection.enabled`, readable without
+ * administration: read. It is observed, not documented (false on
+ * rulesets-only branches, true with classic protection, also for an App token
+ * refused the protection endpoint), so it is weaker than reading the
+ * protection itself and counts only when every one of these holds:
+ * - the protection endpoint was not read and absence was not proved;
+ * - the branch was read, with `protected` exactly true;
+ * - `protection.enabled` is exactly the boolean false;
+ * - the effective rules were read and are not empty (a protected branch with
+ *   no rules must have classic protection, so the answers would contradict).
+ * Anything else returns null, and classic protection stays unreadable.
+ */
+export declare function classicOffByBranch(snap: Snapshot, branchEndpoint: string): string | null;
 /**
  * Pages of closed pull requests Darz reads past the fewest that could hold N
  * merges (N / 100, rounded up). Each page is one request of 100 closed pull

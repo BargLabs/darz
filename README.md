@@ -17,7 +17,7 @@ Darz is three checks under one command, `darz`:
 - **The claim check, `darz claim`**, runs Dunstan's `dunstan check` with the same arguments and exits with its code. Dunstan compares a coding agent's completion report with the repository's record. Dunstan is a separate program under AGPL-3.0-only: Darz does not bundle or import it, so install it yourself (`npm install --global dunstan`). Without it, `darz claim` says so and exits `64`. [More below](#the-claim-check-darz-claim).
 - **The release certificate, `darz attest`**, runs Cejel's `cejel attest` with the same arguments and exits with its code. Cejel builds the release record from the gate record and the claim records and renders the certificate. Cejel is a separate program under AGPL-3.0-only: Darz does not bundle or import it, so install it yourself (`npm install --global @cejel/cejel`). Without it, `darz attest` says so and exits `64`.
 
-**Status: v0.8.0, early. GitHub only. Use the GitHub Action pinned to a release's full commit SHA, install the CLI from npm, or install from source.**
+**Status: v0.8.1, early. GitHub only. Use the GitHub Action pinned to a release's full commit SHA, install the CLI from npm, or install from source.**
 
 We ran the gate check on [482 public GitHub repositories](https://www.barglabs.ai/writing/darz-gate-scan). [Explore the results in the Hugging Face Space](https://huggingface.co/spaces/BargLabs/darz) or [download the anonymised dataset](https://huggingface.co/datasets/BargLabs/darz-gate-scan).
 
@@ -26,14 +26,14 @@ We ran the gate check on [482 public GitHub repositories](https://www.barglabs.a
 The package is `@barglabs/darz`; the command it installs is `darz`. You need Node 22 or later.
 
 ```sh
-npm install --global @barglabs/darz@0.8.0
+npm install --global @barglabs/darz@0.8.1
 darz --help
 ```
 
 Or run a pinned version without installing it:
 
 ```sh
-npx @barglabs/darz@0.8.0 --help
+npx @barglabs/darz@0.8.1 --help
 ```
 
 Each version is published from this repository's release workflow with npm provenance, which links the package to the commit and workflow run that built it. To verify it, run `npm audit signatures` in a project that installs `@barglabs/darz`.

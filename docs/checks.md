@@ -37,10 +37,13 @@ GitHub enforces two sources together on the default branch. Darz reads both:
 - **classic branch protection**, `GET /repos/{owner}/{repo}/branches/{branch}/protection`. Reading it needs repository administration access:
   - If the branch reports `protected: false`, Darz does not read it, and there is no classic protection.
   - GitHub returns 404 both when there is no classic protection and when the token may not read it. The user's role (`permissions.admin` on `GET /repos/{owner}/{repo}`) does not say what the token itself may read, so on its own it never tells the two apart.
-  - A classic OAuth or personal access token lists its scopes in the `x-oauth-scopes` response header. If that list includes `repo` (exactly `repo`; `public_repo` does not count) and the user is an admin, the token can read classic protection. If the branch was also read as protected, a 404 then proves there is none (`classicProtection.basis`: `admin_token_with_repo_scope`). These are the only two ways Darz concludes that classic protection is absent.
+  - A classic OAuth or personal access token lists its scopes in the `x-oauth-scopes` response header. If that list includes `repo` (exactly `repo`; `public_repo` does not count) and the user is an admin, the token can read classic protection. If the branch was also read as protected, a 404 then proves there is none (`classicProtection.basis`: `admin_token_with_repo_scope`). These are the only two ways Darz concludes that classic protection is absent, and the only two the record reports as absent.
   - Two answers contradict a 404, so with either one it stays unreadable: the branch itself could not be read (GitHub also answers 404 for a branch it cannot find), or the branch is protected and its effective rules were read and are empty (a protected branch with no rules must have classic protection).
   - Any other response that is not `read` means classic protection is unreadable. That includes a 404 for a fine-grained token or a GitHub App token, neither of which sends a scopes header.
   - So on a protected branch whose classic protection Darz cannot read, a setting the rules already require still passes, but a setting only classic protection could supply is `unverifiable`.
+  - One answer lets checks 1, 2, 3 and 5 go further. `GET /repos/{owner}/{repo}/branches/{branch}`, which Darz already reads, carries `protection.enabled`, and GitHub serves it without administration access. It was seen `false` on branches protected by rulesets only and `true` on branches with classic protection, including for a GitHub App token that got 403 on the protection endpoint. Darz relies on that observation, not on GitHub's documentation, so it treats the field as weaker evidence than reading the protection itself, and uses it only when every one of these holds: classic protection is unreadable (not read, and absence not proved as above); the branch was read with `protected` exactly `true`; `protection.enabled` is exactly the boolean `false`; and the effective rules were read and are not empty. A missing field, `null`, a string such as `"false"`, `true`, no rules or unreadable rules all leave classic protection unreadable, as before. When it holds, checks 1, 2, 3 and 5 treat classic protection as absent and decide from the rules; their `read` names the branch endpoint, and each such row carries the context line "Classic branch protection could not be read; GitHub's branch response reports it as off, so this row is decided from the rulesets."
+  - Check 4 never uses it. It keeps `classic_protection_unreadable` and stays `unverifiable`: a wrong "absent" there would turn a missed bypass allowance into a pass.
+  - The record does not change either: `classicProtection` stays `{ "state": "unreadable", "basis": "not_permitted_or_error" }`, because the protection itself was not read. When the protection endpoint was read, or absence was proved from the token's scopes, that answer decides and the branch response's field is not used.
 
 A setting counts as **required** if any source requires it, because GitHub applies them all. It counts as **not required** only if every source was read and none requires it.
 
@@ -184,6 +187,7 @@ Probe names start with `darz-probe-`. If a file with a probe's path exists in th
   - `rules_unreadable`;
   - `classic_protection_unreadable`: for example, the branch is protected, there are no rules, and classic protection cannot be read;
   - `field_missing`.
+- **Context:** when the branch response reported classic protection as off and decided this row, a line says so (see "Sources of protection"). Checks 1, 3 and 5 carry the same line.
 
 ## 3. `writer_not_approver`
 
@@ -228,7 +232,7 @@ Probe names start with `darz-probe-`. If a file with a probe's path exists in th
   - `bypass_actor_unknown`;
   - `team_bypass_members_unread`: a team can bypass and a declared user agent could be a member;
   - `collaborators_unreadable`;
-  - `classic_protection_unreadable`;
+  - `classic_protection_unreadable`, also when the branch response reports classic protection as off: this check does not use that field (see "Sources of protection");
   - `field_missing`;
   - `agent_app_unresolved`, `agent_app_id_mismatch`, `agent_app_ids_conflict` or `agent_app_slugs_share_id`;
   - `config_invalid` or `config_unreadable`.
@@ -461,7 +465,7 @@ A reviewer approving a lesson is approving its pattern. Patterns come only from 
 | `config_unreadable` | unverifiable | 1, 3, 4, 5, 6 | `.github/darz.json` could not be read. |
 | `field_missing` | unverifiable | 1-5 | A field the check needs is missing from a response that was read; the subjects name it. |
 | `rules_unreadable` | unverifiable | 1-5 | The effective rules could not be read. |
-| `classic_protection_unreadable` | unverifiable | 1-5 | The branch is protected and classic protection could not be read. |
+| `classic_protection_unreadable` | unverifiable | 1-5 | The branch is protected and classic protection could not be read. Checks 1, 2, 3 and 5 do not give it when the branch response reports classic protection as off and the rules were read and are not empty; check 4 still does. |
 | `tree_unreadable` | unverifiable | 1, 3, 7 | The tree could not be read: at the default branch's head, or for check 7 at `--ref`. |
 | `tree_truncated` | unverifiable | 1, 3, 7 | GitHub truncated the tree. |
 | `codeowners_unreadable` | unverifiable | 1, 3 | A CODEOWNERS file could not be read. |
