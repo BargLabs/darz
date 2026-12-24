@@ -14,9 +14,11 @@ import type { ReadResult } from "../github/client.js";
 import type { RulesetRolesRead } from "../github/graphql.js";
 import type { LessonsRead } from "../github/lessons.js";
 import {
+  type BranchListedCheck,
   type MergeCandidates,
   type PullDetail,
   type Snapshot,
+  branchListedChecks,
   codeownersErrorsInUse,
   errorLines,
   ownerType,
@@ -1118,6 +1120,48 @@ function githubActionsPinLine(checks: readonly string[], notPassing: readonly nu
   );
 }
 
+/** At most this many names in check 5's line on the branch response's required checks. */
+export const MAX_BRANCH_LISTED_CHECKS = 10;
+/** A longer name in that line is cut to this many characters and an ellipsis. */
+export const MAX_BRANCH_LISTED_NAME = 100;
+
+const REPLACEMENT_CHARACTER = String.fromCodePoint(0xfffd);
+const ELLIPSIS = String.fromCodePoint(0x2026);
+
+/**
+ * A check name from the repository's settings, bounded for a context line:
+ * control, format and line or paragraph separator characters become U+FFFD,
+ * and a name longer than MAX_BRANCH_LISTED_NAME characters is cut.
+ */
+function boundedName(name: string): string {
+  const clean = name.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, REPLACEMENT_CHARACTER);
+  const chars = [...clean];
+  return chars.length > MAX_BRANCH_LISTED_NAME ? `${chars.slice(0, MAX_BRANCH_LISTED_NAME).join("")}${ELLIPSIS}` : clean;
+}
+
+/**
+ * Check 5's context line naming the required checks GitHub's branch response
+ * lists, shown only when classic protection could not be read. It decides
+ * nothing: the row's status, reasons and details are the same without it.
+ * Each name says what the response gives and no more: the app ids, or "any
+ * source not ruled out" when an entry has no app id or the name is only in
+ * `contexts`.
+ */
+function branchListedChecksLine(checks: readonly BranchListedCheck[]): string {
+  const names = checks.slice(0, MAX_BRANCH_LISTED_CHECKS).map((c) => {
+    const source = c.anySource
+      ? "(any source not ruled out)"
+      : `(${c.appIds.length === 1 ? "app" : "apps"} ${c.appIds.join(", ")})`;
+    return `${boundedName(c.context)} ${source}`;
+  });
+  const more = checks.length - MAX_BRANCH_LISTED_CHECKS;
+  return (
+    "Classic branch protection could not be read. GitHub's branch response lists these required checks: " +
+    `${names.join(", ")}${more > 0 ? `, and ${more} more` : ""}. ` +
+    "They are shown for information and do not decide this row."
+  );
+}
+
 /**
  * Check 5. A required check only fails closed if a named app must report it:
  * an unpinned check can be satisfied by anyone who can post a status or check
@@ -1200,6 +1244,15 @@ export function checkRequiredChecks(input: EvalInput, review: readonly CheckRow[
     mustBeUpToDate: sc.strict === null ? "unknown" : sc.strict,
     pinnedToGitHubActions,
   };
+  // After the decision, so the listed checks cannot change status, reasons or
+  // details: shown only when the row carries classic_protection_unreadable.
+  if (d.reasons.some((r) => r.code === "classic_protection_unreadable")) {
+    const listed = branchListedChecks(input.snap);
+    if (listed) {
+      read.push(listed.endpoint);
+      context.push(branchListedChecksLine(listed.checks));
+    }
+  }
   return makeRow("required_checks_fail_closed", d.status, d.reasons, read, context, details);
 }
 

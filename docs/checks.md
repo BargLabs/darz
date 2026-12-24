@@ -301,7 +301,7 @@ The record lists the GraphQL read as one entry, `POST <path>#<query name>`, with
 
 ## 5. `required_checks_fail_closed`
 
-- **Reads:** the rules and classic protection.
+- **Reads:** the rules and classic protection. When classic protection cannot be read, also the branch response, for a context line only; see [Required checks from the branch response](#required-checks-from-the-branch-response) below.
 - **`pass`:** at least one status check is required, every required check is pinned to the app that must report it, and none is pinned to an agent app. A check pinned only to GitHub Actions also needs checks 1, 2 and 3 to pass; see [Pinned to GitHub Actions](#pinned-to-github-actions) below.
   - A required check that is not pinned can be satisfied by anyone who can post a commit status or check run with that name, an agent included. So it does not fail closed.
   - The rules carry the pin as `required_status_checks[].integration_id`; GitHub leaves the field out when any source may report the check.
@@ -314,6 +314,21 @@ The record lists the GraphQL read as one entry, `POST <path>#<query name>`, with
   - `required_check_actions_pin_unreviewed`, naming the checks pinned only to GitHub Actions, when check 1, 2 or 3 fails.
 - **`unverifiable`:** `rules_unreadable`, `classic_protection_unreadable` or `field_missing`. When a required check is pinned to an app, also `no_agent_identities`, `agent_app_unresolved`, `agent_app_id_mismatch`, `agent_app_ids_conflict`, `agent_app_slugs_share_id`, `config_invalid` or `config_unreadable`: the app could be an agent's that Darz cannot name. A source Darz could not read could pin a check or require another one, so with a source unreadable the row is never a pass. An unpinned check is not a fail while a source that could pin it is unreadable. `required_check_actions_pin_review_unknown` when a check is pinned only to GitHub Actions, none of checks 1, 2 and 3 fails, and one is unverifiable.
 - **Context (`details`):** each required check with the app ids it is pinned to (empty for any source), and whether the branch must be up to date before merging (`true`, `false` or `"unknown"`).
+
+### Required checks from the branch response
+
+GitHub's branch response (`GET /repos/{owner}/{repo}/branches/{branch}`), which Darz already reads and which needs no administration access, also lists a classic-protected branch's required checks under `protection.required_status_checks`: the names in `contexts`, and each check with its `app_id` in `checks`. This field is observed, not documented. Darz makes no extra request for it.
+
+When check 5's row carries `classic_protection_unreadable`, the branch was read, `protected` and `protection.enabled` are both exactly `true`, and at least one well-formed check is listed, the row gets one context line, for example:
+
+> Classic branch protection could not be read. GitHub's branch response lists these required checks: ci (app 15368), lint (any source not ruled out). They are shown for information and do not decide this row.
+
+- A check with a positive `app_id` reads `(app <id>)`. A check whose `app_id` is `null`, missing or `-1`, and a name found only in `contexts`, reads `(any source not ruled out)`. The line repeats what the response gives and claims nothing more.
+- A well-formed entry is a non-empty string `context` in `checks`, or a non-empty string in `contexts`. Malformed entries are skipped. If none remains, there is no line.
+- Names come from the repository's settings. Control, format and line-separator characters become U+FFFD. Names longer than 100 characters are cut. At most 10 names are listed, followed by `and N more`.
+- The row's `read` names the branch endpoint.
+- **The line decides nothing.** Status, reasons, exit code and `details` are the same with and without it. `details.requiredChecks` and `details.pinnedToGitHubActions` hold only settings Darz read as settings, from the rules and from classic protection, so they stay empty of these names. The record format does not change, and `classicProtection` stays `unreadable`.
+- The row has no line when classic protection was read, when the branch response reports classic protection as off and the row is decided from the rulesets, or when the row's reasons do not include `classic_protection_unreadable`, for example when a rule's check already fails it.
 
 ### Pinned to GitHub Actions
 

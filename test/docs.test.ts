@@ -52,6 +52,9 @@ describe("README", () => {
     expect(readme).toMatch(/unverifiable/);
     expect(readme).toMatch(/administration/);
   });
+  it("tells a reader without administration access that checks 1 to 5 may be unverifiable", () => {
+    expect(readme).toContain("On a public repository you do not administer, expect checks 1 to 5 to be `unverifiable`");
+  });
   it("names the three commands, all available, and keeps the bare form", () => {
     expect(readme).toContain("Darz is three checks under one command");
     expect(readme).toMatch(/`darz gate`\*\*, is what this package does today/);
