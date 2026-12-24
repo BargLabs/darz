@@ -310,6 +310,66 @@ export function classicOffByBranch(snap: Snapshot, branchEndpoint: string): stri
   return branchEndpoint;
 }
 
+/** A required check as GitHub's branch response lists it, with the app ids it gives. */
+export interface BranchListedCheck {
+  context: string;
+  /** Positive app ids the response gives for this name. */
+  appIds: number[];
+  /** True when an entry has no positive app id, or the name is only in `contexts`. */
+  anySource: boolean;
+}
+
+/**
+ * The required checks GitHub's branch response lists under
+ * `protection.required_status_checks`, readable without administration: read.
+ * Observed, not documented, so it is shown for information only and never
+ * decides a row. Returned only when the branch was read, `protected` and
+ * `protection.enabled` are exactly true, and at least one entry is well
+ * formed (a non-empty string `context` in `checks`, or a non-empty string in
+ * `contexts`). Anything else returns null. No new request: this reads
+ * `snap.branch`.
+ */
+export function branchListedChecks(snap: Snapshot): { endpoint: string; checks: BranchListedCheck[] } | null {
+  if (snap.branch?.state !== "read") return null;
+  const data: unknown = snap.branch.data;
+  if (typeof data !== "object" || data === null || (data as { protected?: unknown }).protected !== true) return null;
+  const prot: unknown = (data as { protection?: unknown }).protection;
+  if (typeof prot !== "object" || prot === null || (prot as { enabled?: unknown }).enabled !== true) return null;
+  const rsc: unknown = (prot as { required_status_checks?: unknown }).required_status_checks;
+  if (typeof rsc !== "object" || rsc === null || Array.isArray(rsc)) return null;
+  const byName = new Map<string, BranchListedCheck>();
+  const entry = (context: string) => {
+    let c = byName.get(context);
+    if (!c) {
+      c = { context, appIds: [], anySource: false };
+      byName.set(context, c);
+    }
+    return c;
+  };
+  const checks: unknown = (rsc as { checks?: unknown }).checks;
+  if (Array.isArray(checks)) {
+    for (const item of checks) {
+      if (typeof item !== "object" || item === null) continue;
+      const { context, app_id } = item as { context?: unknown; app_id?: unknown };
+      if (typeof context !== "string" || context.length === 0) continue;
+      const c = entry(context);
+      // GitHub gives null, or -1 in classic protection, for any source.
+      if (typeof app_id === "number" && Number.isInteger(app_id) && app_id > 0) {
+        if (!c.appIds.includes(app_id)) c.appIds.push(app_id);
+      } else c.anySource = true;
+    }
+  }
+  const contexts: unknown = (rsc as { contexts?: unknown }).contexts;
+  if (Array.isArray(contexts)) {
+    for (const context of contexts) {
+      if (typeof context !== "string" || context.length === 0 || byName.has(context)) continue;
+      entry(context).anySource = true;
+    }
+  }
+  if (byName.size === 0) return null;
+  return { endpoint: ep(snap.branch.endpoint), checks: [...byName.values()] };
+}
+
 async function readTree(client: GitHubClient, R: string, sha: string, snap: Snapshot) {
   snap.tree = await client.get<TreeData>(`${R}/git/trees/${sha}?recursive=1`, "content");
   const t = snap.tree.state === "read" ? snap.tree.data : undefined;

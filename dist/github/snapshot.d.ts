@@ -176,6 +176,28 @@ export declare function readSnapshot(client: GitHubClient, o: ReadOptions): Prom
  * Anything else returns null, and classic protection stays unreadable.
  */
 export declare function classicOffByBranch(snap: Snapshot, branchEndpoint: string): string | null;
+/** A required check as GitHub's branch response lists it, with the app ids it gives. */
+export interface BranchListedCheck {
+    context: string;
+    /** Positive app ids the response gives for this name. */
+    appIds: number[];
+    /** True when an entry has no positive app id, or the name is only in `contexts`. */
+    anySource: boolean;
+}
+/**
+ * The required checks GitHub's branch response lists under
+ * `protection.required_status_checks`, readable without administration: read.
+ * Observed, not documented, so it is shown for information only and never
+ * decides a row. Returned only when the branch was read, `protected` and
+ * `protection.enabled` are exactly true, and at least one entry is well
+ * formed (a non-empty string `context` in `checks`, or a non-empty string in
+ * `contexts`). Anything else returns null. No new request: this reads
+ * `snap.branch`.
+ */
+export declare function branchListedChecks(snap: Snapshot): {
+    endpoint: string;
+    checks: BranchListedCheck[];
+} | null;
 /**
  * Pages of closed pull requests Darz reads past the fewest that could hold N
  * merges (N / 100, rounded up). Each page is one request of 100 closed pull

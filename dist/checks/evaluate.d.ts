@@ -100,6 +100,10 @@ export declare function orgMembershipLogins(snap: Snapshot, identities: AgentIde
  * and the opt-in GraphQL read is not sent.
  */
 export declare function roleNamesCanMatter(snap: Snapshot, identities: AgentIdentity[]): boolean;
+/** At most this many names in check 5's line on the branch response's required checks. */
+export declare const MAX_BRANCH_LISTED_CHECKS = 10;
+/** A longer name in that line is cut to this many characters and an ellipsis. */
+export declare const MAX_BRANCH_LISTED_NAME = 100;
 /**
  * Check 5. A required check only fails closed if a named app must report it:
  * an unpinned check can be satisfied by anyone who can post a status or check

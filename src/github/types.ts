@@ -20,9 +20,11 @@ export interface BranchData {
   /**
    * Served without administration: read. Not described in GitHub's
    * documentation; observed false on rulesets-only branches and true on
-   * branches with classic protection.
+   * branches with classic protection. `required_status_checks` is observed
+   * there too, as `{ contexts, checks: [{ context, app_id }] }`; it is
+   * unknown-shaped data, parsed defensively (snapshot.ts, branchListedChecks).
    */
-  protection?: { enabled?: unknown };
+  protection?: { enabled?: unknown; required_status_checks?: unknown };
 }
 
 export interface TreeEntry {
