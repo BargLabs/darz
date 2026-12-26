@@ -271,6 +271,34 @@ describe("classic protection off by the branch response: checks 1, 2, 3 and 5 ar
     expect(row(a, "human_review_required")?.read).toContain(PROTECTION_EP);
   });
 
+  it.each([
+    ["protected missing", OMIT],
+    ["protected null", null],
+    ['protected "true"', "true"],
+  ])("enabled false with %s: checks 1, 2, 3 and 5 stay unreadable", async (_label, value) => {
+    const fx = appToken();
+    const body: Record<string, unknown> = { name: "main", commit: { sha: SHA }, protection: { enabled: false } };
+    if (value !== OMIT) body.protected = value;
+    fx.branch = ok(body);
+    const a = await run(fx);
+    for (const id of DECIDED) {
+      expect(row(a, id)?.reasons.map((x) => x.code), id).toContain("classic_protection_unreadable");
+      expect(row(a, id)?.context, id).not.toContain(OFF_LINE);
+    }
+  });
+
+  it("a rule without its parameters: the undecided rows do not say they were decided", async () => {
+    const { parameters: _omitted, ...bare } = pullRequestRule(GOOD_PR_PARAMS) as Record<string, unknown>;
+    const a = await run(appToken({ enabled: false }, [[bare, statusChecksRule(["test"], true, 42, null)]]));
+    expect(row(a, "human_review_required")?.reasons.map((x) => x.code)).toContain("field_missing");
+    for (const id of DECIDED) {
+      const r = row(a, id);
+      const decided = r?.status === "pass" || r?.status === "fail";
+      expect(r?.context.includes(OFF_LINE), `${id} ${r?.status}`).toBe(decided);
+    }
+    expect(DECIDED.map((id) => row(a, id)?.status)).toEqual(["unverifiable", "unverifiable", "unverifiable", "fail"]);
+  });
+
   it("the record keeps classicProtection unreadable, and validates against record-0.3", async () => {
     const a = await run(appToken());
     expect(a.classicProtection).toEqual({ state: "unreadable", basis: "not_permitted_or_error" });

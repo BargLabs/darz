@@ -30,7 +30,7 @@ export const REASONS: Record<string, string> = {
     "The tree has more distinct candidate files (package.json, vite.config.*, pyproject.toml, setup.cfg) than the 500 Darz reads, so the gate-file inventory is incomplete.",
   gate_files_unowned: "These gate files have no code owner.",
   new_gate_paths_unowned:
-    "These paths are not in the tree but would change the gate if added, and have no code owner: a CODEOWNERS location GitHub reads before the file in use, or a new file in a gate directory.",
+    "These paths are not in the tree but would change the gate if added, and have no code owner: a CODEOWNERS location GitHub reads before the file in use, a new file in a gate directory, or a new Claude Approvals policy or REVIEW.md file where a policy file is in use.",
   no_codeowners_file: "No CODEOWNERS file exists in any location GitHub reads, so no gate file has a code owner.",
   code_owner_review_not_required: "The default branch does not require code-owner review.",
 

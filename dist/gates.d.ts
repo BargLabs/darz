@@ -1,10 +1,25 @@
 /**
  * The files that judge an agent's work: CI and actions, test configuration,
- * coverage configuration, Darz lessons, and Claude Approvals' policy, classifier and
- * review-instruction files. The CODEOWNERS file in use is added by the caller, as is
- * Darz's own configuration file.
+ * coverage configuration, Darz lessons, and Claude Approvals' policy files and
+ * REVIEW.md (its classifiers are {@link APPROVALS_GATE_PATTERNS}). The CODEOWNERS
+ * file in use is added by the caller, as is Darz's own configuration file.
+ *
+ * The root REVIEW.md instructs Code Review, on whose answer a policy can let Claude
+ * approve. It counts with no policy file in the tree too: an organization policy, kept
+ * in another repository, can apply here, and Darz does not read it.
  */
 export declare const DEFAULT_GATE_PATTERNS: readonly string[];
+/**
+ * Gate files only beside a Claude Approvals policy file. A policy can ask for less
+ * on the answer of a classifier under `.claude/classifiers/`. With no policy file
+ * here, nothing uses this repository's classifiers: an organization policy takes
+ * its own from the repository that holds it.
+ */
+export declare const APPROVALS_GATE_PATTERNS: readonly string[];
+/** Whether the default branch holds a Claude Approvals policy file; `unknown` when the tree does not settle it. */
+export type ApprovalsPolicy = "present" | "absent" | "unknown";
+/** `complete` is false when the tree was not read whole: a policy file seen still counts, none seen proves nothing. */
+export declare function approvalsPolicy(treePaths: readonly string[] | null, complete: boolean): ApprovalsPolicy;
 export declare const DARZ_CONFIG_PATH = ".github/darz.json";
 /** An anchored path glob: the whole path must match. */
 export declare function globMatches(glob: string, path: string): boolean;
@@ -12,6 +27,7 @@ export interface GateSet {
     patterns: string[];
     /** Exact paths that are always gate files: the CODEOWNERS file in use and the Darz config. */
     exact: string[];
+    approvals: ApprovalsPolicy;
 }
 /**
  * Files that are gate files only when they hold test or coverage settings.
@@ -57,7 +73,8 @@ export declare function isVersionOnlyPatch(path: string, patch: unknown): boolea
  * `version`? Either one not parsing as an object is `false`.
  */
 export declare function differsOnlyInVersion(before: string, after: string): boolean;
-export declare function gateSet(extraGlobs: readonly string[], codeownersInUse: string | null, candidateGates?: readonly string[]): GateSet;
+/** An `unknown` policy counts Claude Approvals' other files, as the stricter reading, and adds no probe. */
+export declare function gateSet(extraGlobs: readonly string[], codeownersInUse: string | null, candidateGates?: readonly string[], approvals?: ApprovalsPolicy): GateSet;
 export declare function isGatePath(set: GateSet, path: string): boolean;
 /**
  * For pull request file lists: any of GitHub's CODEOWNERS locations counts,
@@ -86,7 +103,7 @@ export declare function directoryProbes(pattern: string): string[];
 /**
  * Paths that are not in the tree but would change the gate if added: each
  * CODEOWNERS location GitHub reads before the one in use (adding a file there
- * replaces it), and a new file in each gate directory. Sorted; paths present
- * in the tree are left out.
+ * replaces it), a new file in each gate directory, and Claude Approvals' files
+ * when a policy file exists. Sorted; paths present in the tree are left out.
  */
 export declare function probePaths(set: GateSet, codeownersInUse: string, treePaths: readonly string[] | null): string[];

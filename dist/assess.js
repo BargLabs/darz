@@ -5,7 +5,7 @@ import { GitHubClient } from "./github/client.js";
 import { GraphQLReader, readRulesetRoles } from "./github/graphql.js";
 import { readLessons } from "./github/lessons.js";
 import { candidateChanges, ownerType, readApp, readCandidatesAtMerges, readOrgInstallations, readOrgMembership, readPullDetail, readSnapshot, } from "./github/snapshot.js";
-import { gateSet } from "./gates.js";
+import { approvalsPolicy, gateSet } from "./gates.js";
 import { agentMergeAuthor, collectIdentities, finaliseIdentities, } from "./identities.js";
 import { TOOL_NAME, TOOL_VERSION } from "./version.js";
 export const DEFAULT_MERGES = 50;
@@ -34,7 +34,12 @@ export async function assess(o) {
     const globs = [...(o.gates ?? []), ...configGates];
     // Check 6 judges candidate files at each merge, so its gate set leaves out
     // the candidates judged at the head.
-    const changeGates = gateSet(globs, codeownersPath);
+    const treeData = snap.tree?.state === "read" ? snap.tree.data : undefined;
+    const treePaths = Array.isArray(treeData?.tree)
+        ? treeData.tree.flatMap((e) => (e.type === "blob" && typeof e.path === "string" ? [e.path] : []))
+        : null;
+    const approvals = approvalsPolicy(treePaths, treeData?.truncated === false);
+    const changeGates = gateSet(globs, codeownersPath, [], approvals);
     let identities = [];
     const pullDetails = new Map();
     let mergeCandidates = new Map();
@@ -83,7 +88,7 @@ export async function assess(o) {
         }
     }
     const candidateGates = snap.candidates.state === "read" ? snap.candidates.results.filter((c) => c.state === "gate").map((c) => c.path) : [];
-    const gates = gateSet(globs, codeownersPath, candidateGates);
+    const gates = gateSet(globs, codeownersPath, candidateGates, approvals);
     let rulesetRoles;
     let graphqlLog = [];
     // The one exception to GET only is used only when check 4 can use its

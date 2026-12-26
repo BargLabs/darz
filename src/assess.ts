@@ -19,7 +19,7 @@ import {
   readPullDetail,
   readSnapshot,
 } from "./github/snapshot.js";
-import { gateSet } from "./gates.js";
+import { approvalsPolicy, gateSet } from "./gates.js";
 import {
   type AgentIdentity,
   type AppIdConflict,
@@ -115,7 +115,12 @@ export async function assess(o: AssessOptions): Promise<Assessment> {
   const globs = [...(o.gates ?? []), ...configGates];
   // Check 6 judges candidate files at each merge, so its gate set leaves out
   // the candidates judged at the head.
-  const changeGates = gateSet(globs, codeownersPath);
+  const treeData = snap.tree?.state === "read" ? snap.tree.data : undefined;
+  const treePaths = Array.isArray(treeData?.tree)
+    ? treeData.tree.flatMap((e) => (e.type === "blob" && typeof e.path === "string" ? [e.path] : []))
+    : null;
+  const approvals = approvalsPolicy(treePaths, treeData?.truncated === false);
+  const changeGates = gateSet(globs, codeownersPath, [], approvals);
 
   let identities: AgentIdentity[] = [];
   const pullDetails = new Map<number, PullDetail>();
@@ -169,7 +174,7 @@ export async function assess(o: AssessOptions): Promise<Assessment> {
 
   const candidateGates =
     snap.candidates.state === "read" ? snap.candidates.results.filter((c) => c.state === "gate").map((c) => c.path) : [];
-  const gates = gateSet(globs, codeownersPath, candidateGates);
+  const gates = gateSet(globs, codeownersPath, candidateGates, approvals);
   let rulesetRoles: RulesetRolesRead | undefined;
   let graphqlLog: ReadEntry[] = [];
   // The one exception to GET only is used only when check 4 can use its
