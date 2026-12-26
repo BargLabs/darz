@@ -17,7 +17,7 @@ Darz is three checks under one command, `darz`:
 - **The claim check, `darz claim`**, runs Dunstan's `dunstan check` with the same arguments and exits with its code. Dunstan compares a coding agent's completion report with the repository's record. Dunstan is a separate program under AGPL-3.0-only: Darz does not bundle or import it, so install it yourself (`npm install --global dunstan`). Without it, `darz claim` says so and exits `64`. [More below](#the-claim-check-darz-claim).
 - **The release certificate, `darz attest`**, runs Cejel's `cejel attest` with the same arguments and exits with its code. Cejel builds the release record from the gate record and the claim records and renders the certificate. Cejel is a separate program under AGPL-3.0-only: Darz does not bundle or import it, so install it yourself (`npm install --global @cejel/cejel`). Without it, `darz attest` says so and exits `64`.
 
-**Status: v0.8.2, early. GitHub only. Use the GitHub Action pinned to a release's full commit SHA, install the CLI from npm, or install from source.**
+**Status: v0.8.3, early. GitHub only. Use the GitHub Action pinned to a release's full commit SHA, install the CLI from npm, or install from source.**
 
 We ran the gate check on [482 public GitHub repositories](https://www.barglabs.ai/writing/darz-gate-scan). [Explore the results in the Hugging Face Space](https://huggingface.co/spaces/BargLabs/darz) or [download the anonymised dataset](https://huggingface.co/datasets/BargLabs/darz-gate-scan).
 
@@ -26,14 +26,14 @@ We ran the gate check on [482 public GitHub repositories](https://www.barglabs.a
 The package is `@barglabs/darz`; the command it installs is `darz`. You need Node 22 or later.
 
 ```sh
-npm install --global @barglabs/darz@0.8.2
+npm install --global @barglabs/darz@0.8.3
 darz --help
 ```
 
 Or run a pinned version without installing it:
 
 ```sh
-npx @barglabs/darz@0.8.2 --help
+npx @barglabs/darz@0.8.3 --help
 ```
 
 Each version is published from this repository's release workflow with npm provenance, which links the package to the commit and workflow run that built it. To verify it, run `npm audit signatures` in a project that installs `@barglabs/darz`.
@@ -159,7 +159,7 @@ On a branch protected only by rulesets, one more thing applies. GitHub answers 4
 
 | # | Check | Passes when |
 |---|---|---|
-| 1 | `gate_files_owned` | Every gate file has a code owner, and code-owner review is required. Gate files are CI workflows and actions, the CODEOWNERS file in use, test and coverage configuration, `.github/darz.json`, lesson files in `.github/darz/lessons/`, and Claude Approvals' policy, classifier and `REVIEW.md` files. `package.json`, `vite.config.*`, `pyproject.toml` and `setup.cfg` count only when they hold test or coverage settings. A new workflow, a new action, and a CODEOWNERS file in a location GitHub reads first must have an owner too. |
+| 1 | `gate_files_owned` | Every gate file has a code owner, and code-owner review is required. Gate files are CI workflows and actions, the CODEOWNERS file in use, test and coverage configuration, `.github/darz.json`, lesson files in `.github/darz/lessons/`, Claude Approvals' policy files, the root `REVIEW.md`, and Claude Approvals' classifiers when there is a policy file. `package.json`, `vite.config.*`, `pyproject.toml` and `setup.cfg` count only when they hold test or coverage settings. A new workflow, a new action, and a CODEOWNERS file in a location GitHub reads first must have an owner too. |
 | 2 | `human_review_required` | At least one approving review is required, stale approvals are dismissed on push, and the most recent push must be approved by someone other than its pusher. |
 | 3 | `writer_not_approver` | The last-push rule holds, and no agent identity is a code owner of a gate file. |
 | 4 | `agents_cannot_bypass` | No agent identity can bypass a ruleset, holds admin permission, or is allowed to bypass classic pull request requirements. |

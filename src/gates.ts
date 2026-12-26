@@ -5,10 +5,22 @@ import { CODEOWNERS_LOCATIONS } from "./codeowners.js";
 import { globBody } from "./glob.js";
 
 /**
+ * Claude Approvals (part of Claude Ship) reads its policy files to decide when Claude
+ * may approve a pull request, and Claude's approving review can meet a rule that requires
+ * one approval. Policy files can sit in any directory, and Approvals reads `.yaml` where
+ * `.yml` is absent (code.claude.com/docs/en/approvals-policy).
+ */
+const APPROVALS_POLICY_PATTERNS: readonly string[] = ["**/.claude/approvals.yml", "**/.claude/approvals.yaml"];
+
+/**
  * The files that judge an agent's work: CI and actions, test configuration,
- * coverage configuration, Darz lessons, and Claude Approvals' policy, classifier and
- * review-instruction files. The CODEOWNERS file in use is added by the caller, as is
- * Darz's own configuration file.
+ * coverage configuration, Darz lessons, and Claude Approvals' policy files and
+ * REVIEW.md (its classifiers are {@link APPROVALS_GATE_PATTERNS}). The CODEOWNERS
+ * file in use is added by the caller, as is Darz's own configuration file.
+ *
+ * The root REVIEW.md instructs Code Review, on whose answer a policy can let Claude
+ * approve. It counts with no policy file in the tree too: an organization policy, kept
+ * in another repository, can apply here, and Darz does not read it.
  */
 export const DEFAULT_GATE_PATTERNS: readonly string[] = [
   ".github/workflows/**",
@@ -30,19 +42,40 @@ export const DEFAULT_GATE_PATTERNS: readonly string[] = [
   "**/.coveragerc",
   "**/sonar-project.properties",
   ".github/darz/lessons/**",
-  // Claude Approvals (part of Claude Ship) reads its policy files to decide when Claude
-  // may approve a pull request, and Claude's approving review can meet a rule that requires
-  // one approval. Policy files can sit in any directory, and Approvals reads `.yaml` where
-  // `.yml` is absent. A policy can ask for less on the answer of a classifier under
-  // `.claude/classifiers/`, or of Code Review, which takes its instructions from the root
-  // REVIEW.md. Approvals lists all of these as protected files
-  // (code.claude.com/docs/en/approvals-policy). No probes for these: in a repository with
-  // no policy file, none of them can make Claude approve.
-  "**/.claude/approvals.yml",
-  "**/.claude/approvals.yaml",
-  "**/.claude/classifiers/**",
+  ...APPROVALS_POLICY_PATTERNS,
   "REVIEW.md",
 ];
+
+/**
+ * Gate files only beside a Claude Approvals policy file. A policy can ask for less
+ * on the answer of a classifier under `.claude/classifiers/`. With no policy file
+ * here, nothing uses this repository's classifiers: an organization policy takes
+ * its own from the repository that holds it.
+ */
+export const APPROVALS_GATE_PATTERNS: readonly string[] = ["**/.claude/classifiers/**"];
+
+/**
+ * Probes when a policy file exists: a nested policy file can ask for less than the
+ * root one, a new root one applies to the whole repository, and a root REVIEW.md
+ * instructs Code Review. A classifier needs none: it runs only when a policy names
+ * it, which is an edit to a policy file.
+ */
+const APPROVALS_PROBES: readonly string[] = [
+  "REVIEW.md",
+  ".claude/approvals.yaml",
+  ".claude/approvals.yml",
+  "darz-probe-new-dir/.claude/approvals.yaml",
+  "darz-probe-new-dir/.claude/approvals.yml",
+];
+
+/** Whether the default branch holds a Claude Approvals policy file; `unknown` when the tree does not settle it. */
+export type ApprovalsPolicy = "present" | "absent" | "unknown";
+
+/** `complete` is false when the tree was not read whole: a policy file seen still counts, none seen proves nothing. */
+export function approvalsPolicy(treePaths: readonly string[] | null, complete: boolean): ApprovalsPolicy {
+  if (treePaths?.some((p) => APPROVALS_POLICY_PATTERNS.some((g) => globMatches(g, p)))) return "present";
+  return treePaths !== null && complete ? "absent" : "unknown";
+}
 
 export const DARZ_CONFIG_PATH = ".github/darz.json";
 
@@ -62,6 +95,7 @@ export interface GateSet {
   patterns: string[];
   /** Exact paths that are always gate files: the CODEOWNERS file in use and the Darz config. */
   exact: string[];
+  approvals: ApprovalsPolicy;
 }
 
 /**
@@ -194,15 +228,19 @@ export function differsOnlyInVersion(before: string, after: string): boolean {
   return sameJson(restB, restA);
 }
 
+/** An `unknown` policy counts Claude Approvals' other files, as the stricter reading, and adds no probe. */
 export function gateSet(
   extraGlobs: readonly string[],
   codeownersInUse: string | null,
   candidateGates: readonly string[] = [],
+  approvals: ApprovalsPolicy = "unknown",
 ): GateSet {
-  const patterns = [...new Set([...DEFAULT_GATE_PATTERNS, ...extraGlobs])];
+  const patterns = [
+    ...new Set([...DEFAULT_GATE_PATTERNS, ...(approvals === "absent" ? [] : APPROVALS_GATE_PATTERNS), ...extraGlobs]),
+  ];
   const exact = [DARZ_CONFIG_PATH, ...candidateGates];
   if (codeownersInUse) exact.push(codeownersInUse);
-  return { patterns, exact };
+  return { patterns, exact, approvals };
 }
 
 export function isGatePath(set: GateSet, path: string): boolean {
@@ -274,13 +312,16 @@ export function directoryProbes(pattern: string): string[] {
 /**
  * Paths that are not in the tree but would change the gate if added: each
  * CODEOWNERS location GitHub reads before the one in use (adding a file there
- * replaces it), and a new file in each gate directory. Sorted; paths present
- * in the tree are left out.
+ * replaces it), a new file in each gate directory, and Claude Approvals' files
+ * when a policy file exists. Sorted; paths present in the tree are left out.
  */
 export function probePaths(set: GateSet, codeownersInUse: string, treePaths: readonly string[] | null): string[] {
   const at = CODEOWNERS_LOCATIONS.indexOf(codeownersInUse);
   const probes = new Set<string>(at > 0 ? CODEOWNERS_LOCATIONS.slice(0, at) : []);
   for (const g of set.patterns) for (const p of directoryProbes(g)) probes.add(p);
+  if (set.approvals === "present") for (const p of APPROVALS_PROBES) probes.add(p);
   const present = new Set(treePaths ?? []);
+  // Approvals reads `.yaml` only where `.yml` is absent, so beside a root `.yml` a new `.yaml` changes nothing.
+  if (present.has(".claude/approvals.yml")) probes.delete(".claude/approvals.yaml");
   return [...probes].filter((p) => !present.has(p)).sort();
 }

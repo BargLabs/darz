@@ -2,5 +2,5 @@
 // Copyright 2026 Barg Labs
 
 export const TOOL_NAME = "darz";
-export const TOOL_VERSION = "0.8.2";
+export const TOOL_VERSION = "0.8.3";
 export const RECORD_FORMAT = "darz-record-0.3";

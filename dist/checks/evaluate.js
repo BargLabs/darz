@@ -4,7 +4,7 @@ import { ownerKind, ownersOf, parseCodeowners } from "../codeowners.js";
 import { MAX_CANDIDATE_READS, gateFilesIn, isCandidatePath, isGatePathForChange, probePaths, } from "../gates.js";
 import { branchListedChecks, codeownersErrorsInUse, errorLines, ownerType, } from "../github/snapshot.js";
 import { DEPENDENCY_BOT_LOGINS, GITHUB_ACTIONS_APP_ID, agentMergeAuthor, appLabel, identityName, isDependencyBotLogin, isGitHubActionsLogin, matchLogin, } from "../identities.js";
-import { CLASSIC_OFF_BY_BRANCH_LINE, classicOffByBranchUsed, pullRequestRequired, reviewSetting, statusChecks, } from "../protection.js";
+import { CLASSIC_OFF_BY_BRANCH_LINE, classicOffByBranchUsed, extraApprovalForCopilot, pullRequestRequired, reviewSetting, statusChecks, } from "../protection.js";
 import { MAX_WORKFLOW_READS } from "../workflows.js";
 import { checkLessonsHold } from "./lessons.js";
 import { ReasonList, reason } from "./reasons.js";
@@ -16,7 +16,8 @@ function makeRow(id, status, reasons, read, context = [], details) {
         status,
         reasons,
         read: [...new Set(read)],
-        context,
+        // An unverifiable row was not decided, so it does not say what decided it.
+        context: status === "unverifiable" ? context.filter((l) => l !== CLASSIC_OFF_BY_BRANCH_LINE) : context,
     };
     if (details !== undefined)
         row.details = details;
@@ -287,7 +288,9 @@ export function checkHumanReviewRequired(input) {
     const context = [];
     classicOffContext(snap, context);
     const d = decide(fails, unknowns, ORDER_2);
-    return makeRow("human_review_required", d.status, d.reasons, read, context);
+    return makeRow("human_review_required", d.status, d.reasons, read, context, {
+        extraApprovalForCopilot: extraApprovalForCopilot(snap),
+    });
 }
 function lookupWhy(r) {
     if (!r)

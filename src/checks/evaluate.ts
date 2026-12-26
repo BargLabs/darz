@@ -41,6 +41,7 @@ import {
   CLASSIC_OFF_BY_BRANCH_LINE,
   type Setting,
   classicOffByBranchUsed,
+  extraApprovalForCopilot,
   pullRequestRequired,
   reviewSetting,
   statusChecks,
@@ -111,7 +112,8 @@ function makeRow(
     status,
     reasons,
     read: [...new Set(read)],
-    context,
+    // An unverifiable row was not decided, so it does not say what decided it.
+    context: status === "unverifiable" ? context.filter((l) => l !== CLASSIC_OFF_BY_BRANCH_LINE) : context,
   };
   if (details !== undefined) row.details = details;
   return row;
@@ -389,7 +391,9 @@ export function checkHumanReviewRequired(input: EvalInput): CheckRow {
   const context: string[] = [];
   classicOffContext(snap, context);
   const d = decide(fails, unknowns, ORDER_2);
-  return makeRow("human_review_required", d.status, d.reasons, read, context);
+  return makeRow("human_review_required", d.status, d.reasons, read, context, {
+    extraApprovalForCopilot: extraApprovalForCopilot(snap),
+  });
 }
 
 function lookupWhy(r: ReadResult<AppData> | undefined): string {
